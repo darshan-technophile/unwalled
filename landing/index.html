@@ -375,7 +375,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
         </div>
         <div class="install-row">
           <h3>raspberry pi</h3>
-          <p>Needs 64-bit pi os; 32-bit is not supported. Appimage: <code>chmod +x Unwalled-linux-arm64.AppImage</code>, then run it. Or <code>sudo apt install ./Unwalled-linux-arm64.deb</code>.</p>
+          <p>Needs 64-bit pi os; 32-bit is not supported. Appimage: <code>chmod +x Unwalled-linux-arm64.AppImage</code>, then run it. Or <code>sudo apt install ./Unwalled-linux-arm64.deb</code>. No sound with an older appimage (<code>gstreamer element appsrc not found</code>)? Re-download it, or install <code>gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav</code> and use the .deb.</p>
         </div>
       </div>
       <div class="honest">

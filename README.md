@@ -100,6 +100,20 @@ Or the Debian package:
 sudo apt install ./Unwalled-linux-arm64.deb
 ```
 
+**No sound on Linux / Raspberry Pi?** Audio playback in the Linux app
+runs through GStreamer (WebKitGTK has no audio stack of its own). The
+`.deb` declares the plugin packages and apt pulls them in. Current
+AppImages bundle them. If an older AppImage prints `GStreamer element
+appsrc not found` / `autoaudiosink not found` and stays silent, either
+re-download the AppImage or switch to the `.deb` after installing:
+
+```bash
+sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+```
+
+A `Disabled hardware acceleration because GTK failed to initialize GL`
+warning on the Pi is harmless: rendering falls back to software.
+
 ## how it works
 
 Unwalled is a [Tauri 2](https://tauri.app) app: a React front end in a
