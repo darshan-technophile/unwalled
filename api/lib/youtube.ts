@@ -144,9 +144,9 @@ function extensionFor(mimeType: string): string {
  * every Innertube client returns LOGIN_REQUIRED with no formats; a
  * BotGuard PO token + visitor_data makes VISIONOS return playable
  * formats (probe-verified live from Vercel iad1, 2026-12-17: mint
- * ~830 ms cold, ranged read past 2 MB -> 206). The minter/integrity
- * token is cached in module scope (12 h TTL, refresh after
- * mintRefreshThreshold mints); tokens are content-bound per video.
+ * ~830 ms cold, ranged read past 2 MB -> 206). Tokens are
+ * content-bound per video; minting is fresh per resolve (see
+ * resolveWithPoToken for why a cached minter failed live).
  *
  * Traps, all hit during the probe:
  * - Dynamic import() only: static imports of jsdom/bgutils-js hit
@@ -158,17 +158,18 @@ function extensionFor(mimeType: string): string {
  */
 const POT_REQUEST_KEY = 'O43z0dpjhgX20SCx4KAo';
 
-interface CachedMinter {
-  minter: any;
-  visitorData: string;
-  expiresAt: number;
-  mintsLeft: number;
-  applyGlobals: () => void;
-  restoreGlobals: () => void;
-}
-let minterPromise: Promise<CachedMinter> | null = null;
-
-async function createMinter(): Promise<CachedMinter> {
+/**
+ * Fresh mint per resolve, globals continuously applied from challenge
+ * through getBasicInfo, restored only at the end. This replicates the
+ * successful Vercel probe exactly: a cached minter with globals
+ * restored/re-applied between stages produced tokens that still got
+ * LOGIN_REQUIRED live (2026-12-17). Mint is ~0.8 s; resolved audio is
+ * cached 30 min, so this runs once per track per function instance.
+ */
+async function resolveWithPoToken(
+  videoId: string,
+  failures: string[],
+): Promise<ResolvedAudio | null> {
   const { JSDOM } = await import('jsdom');
   const { BotGuardClient, getChallenge } = await import('bgutils-js/botguard');
   const { WebPoMinter } = await import('bgutils-js/webpo');
@@ -180,25 +181,24 @@ async function createMinter(): Promise<CachedMinter> {
     runScripts: 'dangerously',
   });
   const g: any = globalThis;
-  // Save overwritten globals and restore them once the minter exists:
-  // leaving jsdom's XMLHttpRequest etc. on globalThis breaks yt-search
-  // in the same process (local dev server; verified 2026-12-17).
+  // Save overwritten globals, restore at the end: leaving jsdom's
+  // XMLHttpRequest etc. on globalThis breaks yt-search in the same
+  // process (local dev server; verified 2026-12-17).
   const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
-  const saveGlobal = (key: string) => {
-    if (!savedGlobals.has(key)) savedGlobals.set(key, Object.getOwnPropertyDescriptor(g, key));
-  };
   for (const key of [
     'window', 'document', 'navigator', 'location', 'HTMLElement', 'Node',
     'XMLHttpRequest', 'requestAnimationFrame', 'cancelAnimationFrame',
     'getComputedStyle', 'matchMedia', 'screen', 'innerWidth', 'innerHeight',
-  ]) saveGlobal(key);
+  ]) {
+    if (!savedGlobals.has(key)) savedGlobals.set(key, Object.getOwnPropertyDescriptor(g, key));
+  }
   const restoreGlobals = () => {
     for (const [key, descriptor] of savedGlobals) {
       if (descriptor) Object.defineProperty(g, key, descriptor);
       else delete g[key];
     }
   };
-  const applyGlobals = () => {
+  try {
     g.window = dom.window;
     g.document = dom.window.document;
     Object.defineProperty(g, 'navigator', { value: dom.window.navigator, configurable: true });
@@ -213,100 +213,61 @@ async function createMinter(): Promise<CachedMinter> {
     g.screen = dom.window.screen;
     g.innerWidth = 1920;
     g.innerHeight = 1080;
-  };
-  try {
-  applyGlobals();
 
-  const challenge: any = await getChallenge({
-    requestKey: POT_REQUEST_KEY,
-    fetchFunction: (url: any, options: any) => fetch(url, options),
-  });
-  let interpreterJavascript =
-    challenge.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue;
-  if (!interpreterJavascript && challenge.interpreterUrl) {
-    const u = challenge.interpreterUrl.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;
-    const resp = await fetch(u.startsWith('http') ? u : `https:${u}`);
-    interpreterJavascript = await resp.text();
-  }
-  if (!interpreterJavascript) throw new Error('no botguard interpreter javascript');
-  new Function(interpreterJavascript)();
-
-  const botguard = await BotGuardClient.create({
-    program: challenge.program,
-    globalName: challenge.globalName,
-    globalObject: globalThis,
-  });
-  const webPoSignalOutput: any[] = [];
-  const botguardResponse = await botguard.snapshot({ webPoSignalOutput });
-
-  const itResp = await fetch(`${GOOG_BASE_URL}/$rpc/google.internal.waa.v1.Waa/GenerateIT`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json+protobuf',
-      'x-goog-api-key': GOOG_API_KEY,
-      'x-user-agent': 'grpc-web-javascript/0.1',
-    },
-    body: JSON.stringify([POT_REQUEST_KEY, botguardResponse]),
-  });
-  const itJson: any = await itResp.json();
-  const [integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken] =
-    Array.isArray(itJson) ? itJson : [];
-  if (!integrityToken) throw new Error(`no integrity token (GenerateIT ${itResp.status})`);
-
-  const minter = await WebPoMinter.create(
-    { integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken },
-    webPoSignalOutput as any,
-  );
-  restoreGlobals();
-  const ytBase: any = await Innertube.create({ client_type: 'WEB' as any });
-  const visitorData = ytBase.session.context.client.visitorData;
-  const ttlMs = (Number(estimatedTtlSecs) || 43200) * 1000;
-  return {
-    minter,
-    visitorData,
-    // Refresh a little before the integrity token actually expires.
-    expiresAt: Date.now() + Math.max(ttlMs - 5 * 60 * 1000, 60 * 1000),
-    mintsLeft: Number(mintRefreshThreshold) || 100,
-    applyGlobals,
-    restoreGlobals,
-  };
-  } catch (err) {
-    restoreGlobals();
-    throw err;
-  }
-}
-
-async function mintPoToken(
-  videoId: string,
-): Promise<{ poToken: string; visitorData: string; applyGlobals: () => void; restoreGlobals: () => void }> {
-  if (!minterPromise) {
-    minterPromise = createMinter().catch((err) => {
-      minterPromise = null;
-      throw err;
+    const challenge: any = await getChallenge({
+      requestKey: POT_REQUEST_KEY,
+      fetchFunction: (url: any, options: any) => fetch(url, options),
     });
-  }
-  const cached = await minterPromise;
-  if (cached.expiresAt <= Date.now() || cached.mintsLeft <= 0) {
-    minterPromise = null;
-    return mintPoToken(videoId);
-  }
-  cached.mintsLeft -= 1;
-  // The minter's signal function references window/document at mint
-  // time too ("window is not defined" live without this, 2026-12-17).
-  cached.applyGlobals();
-  try {
-    const poToken = await cached.minter.mintAsWebsafeString(videoId);
-    // Fresh visitor_data after minting, as in the successful probe.
+    let interpreterJavascript =
+      challenge.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue;
+    if (!interpreterJavascript && challenge.interpreterUrl) {
+      const u = challenge.interpreterUrl.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;
+      const resp = await fetch(u.startsWith('http') ? u : `https:${u}`);
+      interpreterJavascript = await resp.text();
+    }
+    if (!interpreterJavascript) throw new Error('no botguard interpreter javascript');
+    new Function(interpreterJavascript)();
+
+    const botguard = await BotGuardClient.create({
+      program: challenge.program,
+      globalName: challenge.globalName,
+      globalObject: globalThis,
+    });
+    const webPoSignalOutput: any[] = [];
+    const botguardResponse = await botguard.snapshot({ webPoSignalOutput });
+
+    const itResp = await fetch(`${GOOG_BASE_URL}/$rpc/google.internal.waa.v1.Waa/GenerateIT`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json+protobuf',
+        'x-goog-api-key': GOOG_API_KEY,
+        'x-user-agent': 'grpc-web-javascript/0.1',
+      },
+      body: JSON.stringify([POT_REQUEST_KEY, botguardResponse]),
+    });
+    const itJson: any = await itResp.json();
+    const [integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken] =
+      Array.isArray(itJson) ? itJson : [];
+    if (!integrityToken) throw new Error(`no integrity token (GenerateIT ${itResp.status})`);
+
+    const minter = await WebPoMinter.create(
+      { integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken },
+      webPoSignalOutput as any,
+    );
+    const poToken = await minter.mintAsWebsafeString(videoId);
+
     const ytBase: any = await Innertube.create({ client_type: 'WEB' as any });
-    const visitorData = ytBase.session.context.client.visitorData || cached.visitorData;
-    return {
-      poToken,
-      visitorData,
-      applyGlobals: cached.applyGlobals,
-      restoreGlobals: cached.restoreGlobals,
-    };
+    const visitorData = ytBase.session.context.client.visitorData;
+
+    const yt: any = await Innertube.create({
+      client_type: 'VISIONOS' as any,
+      po_token: poToken,
+      visitor_data: visitorData,
+    });
+    const info: any = await yt.getBasicInfo(videoId);
+    return await pickAudioFromInfo(yt, info, 'VISIONOS+pot', failures);
   } finally {
-    cached.restoreGlobals();
+    restoreGlobals();
   }
 }
 
@@ -398,28 +359,14 @@ export async function resolveYouTubeAudio(videoId: string): Promise<ResolvedAudi
 
   const failures: string[] = [];
 
-  // First: VISIONOS with a minted PO token. This is the only path that
-  // works from Vercel's datacenter IPs (probe-verified 2026-12-17).
+  // First: VISIONOS with a freshly minted PO token. This is the only
+  // path that works from Vercel's datacenter IPs (probe-verified
+  // 2026-12-17).
   try {
-    const { poToken, visitorData, applyGlobals, restoreGlobals } = await mintPoToken(videoId);
-    // Keep jsdom globals applied through the Innertube call, exactly as
-    // the successful probe did; restoring first gave LOGIN_REQUIRED
-    // live (2026-12-17).
-    applyGlobals();
-    try {
-      const yt: any = await Innertube.create({
-        client_type: 'VISIONOS' as any,
-        po_token: poToken,
-        visitor_data: visitorData,
-      });
-      const info: any = await yt.getBasicInfo(videoId);
-      const audio = await pickAudioFromInfo(yt, info, 'VISIONOS+pot', failures);
-      if (audio) {
-        resolvedCache.set(videoId, { audio, expiresAt: Date.now() + RESOLVED_TTL_MS });
-        return audio;
-      }
-    } finally {
-      restoreGlobals();
+    const audio = await resolveWithPoToken(videoId, failures);
+    if (audio) {
+      resolvedCache.set(videoId, { audio, expiresAt: Date.now() + RESOLVED_TTL_MS });
+      return audio;
     }
   } catch (err: any) {
     failures.push(`VISIONOS+pot:${String(err?.message || err).slice(0, 80)}`);
