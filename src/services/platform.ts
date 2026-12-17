@@ -67,8 +67,10 @@ function isWindows(): boolean {
 
 /**
  * URL the audio element plays for a streamed (not downloaded) track.
- * Web: same-origin /api/stream proxy. Tauri: the native `unwalled`
- * custom protocol, which WebView2 on Windows exposes over http.
+ * Web: same-origin /api/stream proxy. Tauri: placeholder custom
+ * protocol URL; the real playback URL comes from tauriStreamUrl()
+ * (localhost HTTP server), because custom URI schemes are fragile
+ * for HTML5 media in WebKitGTK (Pi hardware test, 2026-12-17).
  */
 export function streamUrlFor(track: Track | string): string {
   const videoId = typeof track === 'string' ? track : videoIdOf(track);
@@ -78,6 +80,23 @@ export function streamUrlFor(track: Track | string): string {
       : `unwalled://stream/${encodeURIComponent(videoId)}`;
   }
   return `/api/stream?sourceId=${encodeURIComponent(videoId)}`;
+}
+
+let streamBasePromise: Promise<string | null> | null = null;
+
+/**
+ * Playback URL in the Tauri app: the native localhost stream server
+ * (`http://127.0.0.1:<port>/<token>/stream/<id>`, Range + CORS), with
+ * the custom protocol as fallback if the server failed to start.
+ */
+export async function tauriStreamUrl(track: Track | string): Promise<string> {
+  const videoId = typeof track === 'string' ? track : videoIdOf(track);
+  if (!streamBasePromise) {
+    streamBasePromise = invoke<string | null>('stream_base_url').catch(() => null);
+  }
+  const base = await streamBasePromise;
+  if (base) return `${base}/stream/${encodeURIComponent(videoId)}`;
+  return streamUrlFor(track);
 }
 
 /** Asset-protocol URL for a downloaded file on disk. Tauri only. */

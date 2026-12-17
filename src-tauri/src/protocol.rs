@@ -1,8 +1,18 @@
-//! `unwalled://stream/<videoId>` custom protocol: resolves the track
-//! and proxies googlevideo bytes with Range passthrough.
+//! Audio streaming transport for the Tauri app.
 //!
-//! Tauri URI scheme handlers must return a fully-buffered Vec<u8>, so
-//! each response is capped at MAX_RESPONSE_BYTES and the webview
+//! Primary path: a tiny HTTP server on 127.0.0.1 (random port, random
+//! token in the path) serving `/<token>/stream/<videoId>` with Range
+//! passthrough and CORS headers. This replaced the `unwalled://`
+//! custom URI scheme as the playback transport after real Raspberry Pi
+//! hardware testing (2026-12-17): WebKitGTK's handling of custom
+//! schemes for HTML5 media is fragile (the web process died on play
+//! in the AppImage; the .deb surfaced a generic stream error with no
+//! backend activity), while plain HTTP on localhost is the most
+//! battle-tested media path in every webview (WebKitGTK, WebView2,
+//! Android WebView). The custom protocol handler is kept registered
+//! as a fallback only.
+//!
+//! Each response is capped at MAX_RESPONSE_BYTES and the webview
 //! issues follow-up Range requests (standard media behaviour).
 //! Upstream fetches are 1 MiB ranged chunks because googlevideo
 //! refuses plain full-file GETs.
@@ -13,47 +23,40 @@
 //! and OPTIONS preflight.
 
 use crate::youtube::{self, AppState, ResolvedAudio, CHUNK_BYTES};
-use tauri::http::{header, Method, Request, Response, StatusCode};
 use tauri::Manager;
 
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
-pub fn handle(
-    ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
-    request: Request<Vec<u8>>,
-    responder: tauri::UriSchemeResponder,
-) {
-    let state = ctx.app_handle().state::<AppState>().inner().clone();
-    let method = request.method().clone();
-    let path = request.uri().path().to_string();
-    let range_header = request
-        .headers()
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
-
-    tauri::async_runtime::spawn(async move {
-        let response = serve(state, method, path, range_header).await;
-        responder.respond(response);
-    });
+pub struct StreamResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
 }
 
-fn cors_headers(builder: tauri::http::response::Builder) -> tauri::http::response::Builder {
-    builder
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .header(
-            header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            "Content-Length, Content-Range, Accept-Ranges",
-        )
-        .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
-        .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range")
+fn cors_headers() -> Vec<(String, String)> {
+    vec![
+        ("Access-Control-Allow-Origin".into(), "*".into()),
+        (
+            "Access-Control-Expose-Headers".into(),
+            "Content-Length, Content-Range, Accept-Ranges".into(),
+        ),
+        (
+            "Access-Control-Allow-Methods".into(),
+            "GET, HEAD, OPTIONS".into(),
+        ),
+        ("Access-Control-Allow-Headers".into(), "Range".into()),
+    ]
 }
 
-fn error_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {
-    cors_headers(Response::builder().status(status))
-        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .body(message.as_bytes().to_vec())
-        .unwrap_or_else(|_| Response::new(Vec::new()))
+fn error_response(status: u16, message: &str) -> StreamResponse {
+    let mut headers = cors_headers();
+    headers.push(("Content-Type".into(), "text/plain; charset=utf-8".into()));
+    eprintln!("[unwalled stream] error {status}: {message}");
+    StreamResponse {
+        status,
+        headers,
+        body: message.as_bytes().to_vec(),
+    }
 }
 
 struct ByteRange {
@@ -87,57 +90,69 @@ fn parse_range(header_value: &str, total: Option<u64>) -> Option<ByteRange> {
     Some(ByteRange { start, end })
 }
 
-async fn serve(
+/// Serve one stream request. `path` is `/stream/<videoId>` (the token
+/// prefix is stripped by the HTTP server before calling this).
+pub async fn serve(
     state: AppState,
-    method: Method,
-    path: String,
+    method: &str,
+    path: &str,
     range_header: Option<String>,
-) -> Response<Vec<u8>> {
-    if method == Method::OPTIONS {
-        return cors_headers(Response::builder().status(StatusCode::NO_CONTENT))
-            .body(Vec::new())
-            .unwrap_or_else(|_| Response::new(Vec::new()));
+) -> StreamResponse {
+    eprintln!(
+        "[unwalled stream] {method} {path} range={}",
+        range_header.as_deref().unwrap_or("-")
+    );
+    if method == "OPTIONS" {
+        return StreamResponse {
+            status: 204,
+            headers: cors_headers(),
+            body: Vec::new(),
+        };
     }
-    if method != Method::GET && method != Method::HEAD {
-        return error_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
+    if method != "GET" && method != "HEAD" {
+        return error_response(405, "method not allowed");
     }
-    // Path is /stream/<videoId> on every platform (on Windows/Android
-    // the URL is http://unwalled.localhost/stream/<videoId>).
     let video_id = match path
         .strip_prefix("/stream/")
         .map(|rest| rest.trim_end_matches('/'))
     {
         Some(id) if !id.is_empty() && !id.contains('/') => id.to_string(),
-        _ => return error_response(StatusCode::NOT_FOUND, "not found"),
+        _ => return error_response(404, "not found"),
     };
 
     // Resolve, and on an upstream auth/expiry failure re-resolve once.
     for attempt in 0..2 {
         let audio = match youtube::resolve_audio(&state, &video_id).await {
             Ok(a) => a,
-            Err(e) => return error_response(StatusCode::BAD_GATEWAY, &e),
+            Err(e) => return error_response(502, &e),
         };
-        match serve_audio(&state, &audio, &method, range_header.as_deref()).await {
-            ServeResult::Response(resp) => return resp,
+        match serve_audio(&state, &audio, method, range_header.as_deref()).await {
+            ServeResult::Response(resp) => {
+                eprintln!(
+                    "[unwalled stream] {video_id} -> {} ({} bytes)",
+                    resp.status,
+                    resp.body.len()
+                );
+                return resp;
+            }
             ServeResult::StaleUrl => {
+                eprintln!("[unwalled stream] {video_id} stale URL, re-resolving");
                 youtube::invalidate_resolved(&state, &video_id).await;
                 if attempt == 1 {
                     return error_response(
-                        StatusCode::BAD_GATEWAY,
+                        502,
                         "audio stream expired and could not be refreshed",
                     );
                 }
             }
-            ServeResult::Error(message) => {
-                return error_response(StatusCode::BAD_GATEWAY, &message)
-            }
+            ServeResult::Error(message) => return error_response(502, &message),
         }
     }
-    error_response(StatusCode::BAD_GATEWAY, "stream failed")
+    error_response(502, "stream failed")
 }
 
 enum ServeResult {
-    Response(Response<Vec<u8>>),
+    Response(StreamResponse),
     StaleUrl,
     Error(String),
 }
@@ -145,7 +160,7 @@ enum ServeResult {
 async fn serve_audio(
     state: &AppState,
     audio: &ResolvedAudio,
-    method: &Method,
+    method: &str,
     range_header: Option<&str>,
 ) -> ServeResult {
     let mut total = audio.content_length;
@@ -158,12 +173,14 @@ async fn serve_audio(
     };
     if let Some(t) = total {
         if t > 0 && start >= t {
-            let resp = cors_headers(Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE))
-                .header(header::CONTENT_RANGE, format!("bytes */{t}"))
-                .header(header::ACCEPT_RANGES, "bytes")
-                .body(Vec::new())
-                .unwrap_or_else(|_| Response::new(Vec::new()));
-            return ServeResult::Response(resp);
+            let mut headers = cors_headers();
+            headers.push(("Content-Range".into(), format!("bytes */{t}")));
+            headers.push(("Accept-Ranges".into(), "bytes".into()));
+            return ServeResult::Response(StreamResponse {
+                status: 416,
+                headers,
+                body: Vec::new(),
+            });
         }
         end = Some(match end {
             Some(e) => e.min(t.saturating_sub(1)),
@@ -178,19 +195,19 @@ async fn serve_audio(
     });
     let end = end.unwrap();
 
-    if *method == Method::HEAD {
-        let mut builder = cors_headers(Response::builder().status(StatusCode::OK))
-            .header(header::CONTENT_TYPE, &audio.mime_type)
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CACHE_CONTROL, "private, no-store");
+    if method == "HEAD" {
+        let mut headers = cors_headers();
+        headers.push(("Content-Type".into(), audio.mime_type.clone()));
+        headers.push(("Accept-Ranges".into(), "bytes".into()));
+        headers.push(("Cache-Control".into(), "private, no-store".into()));
         if let Some(t) = total {
-            builder = builder.header(header::CONTENT_LENGTH, t.to_string());
+            headers.push(("Content-Length".into(), t.to_string()));
         }
-        return ServeResult::Response(
-            builder
-                .body(Vec::new())
-                .unwrap_or_else(|_| Response::new(Vec::new())),
-        );
+        return ServeResult::Response(StreamResponse {
+            status: 200,
+            headers,
+            body: Vec::new(),
+        });
     }
 
     // Fetch [start, end] upstream in 1 MiB ranged chunks.
@@ -231,39 +248,266 @@ async fn serve_audio(
     if body.is_empty() && start > 0 {
         // Asked past the end (total was unknown at parse time).
         if let Some(t) = total {
-            let resp = cors_headers(Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE))
-                .header(header::CONTENT_RANGE, format!("bytes */{t}"))
-                .header(header::ACCEPT_RANGES, "bytes")
-                .body(Vec::new())
-                .unwrap_or_else(|_| Response::new(Vec::new()));
-            return ServeResult::Response(resp);
+            let mut headers = cors_headers();
+            headers.push(("Content-Range".into(), format!("bytes */{t}")));
+            headers.push(("Accept-Ranges".into(), "bytes".into()));
+            return ServeResult::Response(StreamResponse {
+                status: 416,
+                headers,
+                body: Vec::new(),
+            });
         }
         return ServeResult::Error("audio upstream returned no bytes".to_string());
     }
 
     let actual_end = start + body.len() as u64 - 1;
     let is_partial = requested.is_some() || total.map(|t| body.len() as u64 != t).unwrap_or(true);
-    let mut builder = cors_headers(Response::builder().status(if is_partial {
-        StatusCode::PARTIAL_CONTENT
-    } else {
-        StatusCode::OK
-    }))
-    .header(header::CONTENT_TYPE, &audio.mime_type)
-    .header(header::ACCEPT_RANGES, "bytes")
-    .header(header::CACHE_CONTROL, "private, no-store")
-    .header(header::CONTENT_LENGTH, body.len().to_string());
+    let mut headers = cors_headers();
+    headers.push(("Content-Type".into(), audio.mime_type.clone()));
+    headers.push(("Accept-Ranges".into(), "bytes".into()));
+    headers.push(("Cache-Control".into(), "private, no-store".into()));
+    headers.push(("Content-Length".into(), body.len().to_string()));
     if is_partial {
         let total_s = total
             .map(|t| t.to_string())
             .unwrap_or_else(|| "*".to_string());
-        builder = builder.header(
-            header::CONTENT_RANGE,
+        headers.push((
+            "Content-Range".into(),
             format!("bytes {start}-{actual_end}/{total_s}"),
-        );
+        ));
     }
-    ServeResult::Response(
-        builder
-            .body(body)
-            .unwrap_or_else(|_| Response::new(Vec::new())),
-    )
+    ServeResult::Response(StreamResponse {
+        status: if is_partial { 206 } else { 200 },
+        headers,
+        body,
+    })
+}
+
+/* ------------------------------------------------------------------ */
+/* Localhost HTTP server (primary transport)                           */
+/* ------------------------------------------------------------------ */
+
+fn random_token() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9e3779b97f4a7c15);
+    let mut state = nanos ^ ((std::process::id() as u64) << 32) | 1;
+    let mut out = String::with_capacity(32);
+    for _ in 0..4 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        out.push_str(&format!("{state:08x}"));
+    }
+    out
+}
+
+/// Start the localhost stream server. Returns the base URL the
+/// frontend prepends to `/stream/<videoId>`, e.g.
+/// `http://127.0.0.1:54321/<token>`. The token keeps other local
+/// processes/pages from using the resolver as an open proxy.
+pub fn start_server(state: AppState) -> Result<String, String> {
+    let server = tiny_http::Server::http("127.0.0.1:0")
+        .map_err(|e| format!("could not start stream server: {e}"))?;
+    let addr = server
+        .server_addr()
+        .to_ip()
+        .ok_or("stream server has no IP address")?;
+    let token = random_token();
+    let base = format!("http://127.0.0.1:{}/{token}", addr.port());
+    eprintln!("[unwalled stream] localhost server on port {}", addr.port());
+
+    std::thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let state = state.clone();
+            let token = token.clone();
+            std::thread::spawn(move || {
+                let method = request.method().as_str().to_string();
+                let url = request.url().to_string();
+                let range = request
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.equiv("Range"))
+                    .map(|h| h.value.as_str().to_string());
+                let path = url.split('?').next().unwrap_or("").to_string();
+                let stripped = match path.strip_prefix(&format!("/{token}")) {
+                    Some(rest) => rest.to_string(),
+                    None => {
+                        let resp = error_response(404, "not found");
+                        respond(request, resp);
+                        return;
+                    }
+                };
+                let response = tauri::async_runtime::block_on(serve(
+                    state,
+                    &method,
+                    &stripped,
+                    range,
+                ));
+                respond(request, response);
+            });
+        }
+    });
+    Ok(base)
+}
+
+fn respond(request: tiny_http::Request, resp: StreamResponse) {
+    let mut response = tiny_http::Response::from_data(resp.body)
+        .with_status_code(resp.status);
+    for (name, value) in resp.headers {
+        if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+            response.add_header(header);
+        }
+    }
+    if let Err(e) = request.respond(response) {
+        eprintln!("[unwalled stream] failed to write response: {e}");
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Custom protocol (fallback transport)                                */
+/* ------------------------------------------------------------------ */
+
+pub fn handle(
+    ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    let state = ctx.app_handle().state::<AppState>().inner().clone();
+    let method = request.method().as_str().to_string();
+    let path = request.uri().path().to_string();
+    let range_header = request
+        .headers()
+        .get(tauri::http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    tauri::async_runtime::spawn(async move {
+        let resp = serve(state, &method, &path, range_header).await;
+        let mut builder = tauri::http::Response::builder().status(resp.status);
+        for (name, value) in resp.headers {
+            builder = builder.header(name, value);
+        }
+        let response = builder
+            .body(resp.body)
+            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()));
+        responder.respond(response);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn parse_ranges() {
+        let r = parse_range("bytes=0-1023", Some(5000)).unwrap();
+        assert_eq!((r.start, r.end), (0, Some(1023)));
+        let r = parse_range("bytes=2000-", Some(5000)).unwrap();
+        assert_eq!((r.start, r.end), (2000, None));
+        let r = parse_range("bytes=-500", Some(5000)).unwrap();
+        assert_eq!((r.start, r.end), (4500, Some(4999)));
+        assert!(parse_range("nonsense", Some(5000)).is_none());
+    }
+
+    /// Mock googlevideo: serves a 3 MiB body with Range support.
+    fn mock_upstream() -> (String, Vec<u8>) {
+        let body: Vec<u8> = (0..3 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = body.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let served = served.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let range = req
+                        .lines()
+                        .find(|l| l.to_lowercase().starts_with("range:"))
+                        .and_then(|l| l.split('=').nth(1))
+                        .unwrap_or("0-")
+                        .trim()
+                        .to_string();
+                    let (start_s, end_s) = range.split_once('-').unwrap();
+                    let start: usize = start_s.parse().unwrap_or(0);
+                    let end: usize = end_s
+                        .parse()
+                        .unwrap_or(served.len() - 1)
+                        .min(served.len() - 1);
+                    let slice = &served[start..=end];
+                    let head = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        slice.len(),
+                        start,
+                        end,
+                        served.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(slice);
+                });
+            }
+        });
+        (format!("http://127.0.0.1:{port}/audio"), body)
+    }
+
+    #[test]
+    fn serve_range_against_mock_upstream() {
+        let (url, body) = mock_upstream();
+        let state = AppState::new();
+        let audio = ResolvedAudio {
+            url,
+            mime_type: "audio/mp4".into(),
+            extension: "m4a".into(),
+            itag: 140,
+            content_length: Some(body.len() as u64),
+        };
+        tauri::async_runtime::block_on(async {
+            youtube::cache_resolved(&state, "testvideo01", &audio).await;
+            // Mid-file range, like a seek / follow-up media request.
+            let resp = serve(
+                state.clone(),
+                "GET",
+                "/stream/testvideo01",
+                Some("bytes=2000000-2001023".into()),
+            )
+            .await;
+            assert_eq!(resp.status, 206);
+            assert_eq!(resp.body.len(), 1024);
+            assert_eq!(resp.body, body[2000000..2001024]);
+            assert!(resp
+                .headers
+                .iter()
+                .any(|(k, v)| k == "Content-Range"
+                    && v == &format!("bytes 2000000-2001023/{}", body.len())));
+            assert!(resp
+                .headers
+                .iter()
+                .any(|(k, v)| k == "Access-Control-Allow-Origin" && v == "*"));
+            // Open-ended range from 0 is capped, still 206.
+            let resp = serve(
+                state.clone(),
+                "GET",
+                "/stream/testvideo01",
+                Some("bytes=0-".into()),
+            )
+            .await;
+            assert_eq!(resp.status, 206);
+            assert_eq!(resp.body.len(), body.len());
+            // HEAD carries total length, no body.
+            let resp = serve(state.clone(), "HEAD", "/stream/testvideo01", None).await;
+            assert_eq!(resp.status, 200);
+            assert!(resp.body.is_empty());
+            assert!(resp
+                .headers
+                .iter()
+                .any(|(k, v)| k == "Content-Length" && v == &body.len().to_string()));
+        });
+    }
 }

@@ -22,3 +22,6 @@ tokio = { version = "1", features = ["sync", "time", "fs", "io-util"] }
 # rustls only: no OpenSSL system dependency on any CI runner.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip"] }
 regex = "1"
+# Localhost stream server (primary playback transport; custom URI
+# schemes are fragile for HTML5 media in WebKitGTK).
+tiny_http = "0.12"

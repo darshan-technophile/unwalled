@@ -393,3 +393,11 @@ pub async fn open_downloads_folder(
         Err("opening the downloads folder isn't supported on this platform".to_string())
     }
 }
+
+/// Base URL of the localhost stream server
+/// (`http://127.0.0.1:<port>/<token>`), or null if it failed to
+/// start and the frontend should fall back to the custom protocol.
+#[tauri::command]
+pub async fn stream_base_url(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    Ok(state.stream_base.lock().await.clone())
+}

@@ -58,3 +58,17 @@ npm run lint         # tsc --noEmit
 - Persisted state migrates on load: non-YouTube/local tracks are
   filtered from favorites, playlists, downloads and history.
 - No pre-added playlists or favorites; clean state on first load.
+## Tauri app streaming (Pi hardware lesson, 2026-12-17)
+- Playback transport is a localhost HTTP server (`src-tauri/src/protocol.rs`,
+  tiny_http, 127.0.0.1 random port + token path, Range + CORS), NOT the
+  `unwalled://` custom URI scheme. Custom schemes are fragile for HTML5
+  media in WebKitGTK: on a real Raspberry Pi the AppImage web process died
+  on play and the .deb showed a generic stream error. Custom protocol stays
+  registered as fallback only. Frontend gets the base via `stream_base_url`
+  command (`tauriStreamUrl()` in platform.ts).
+- Resolver/stream diagnostics go to stderr (`[unwalled resolve]`,
+  `[unwalled stream]`); the UI banner probes the stream URL and surfaces
+  the real status/detail. Keep both.
+- Linux .deb depends include gstreamer1.0-plugins-base/-good/-libav;
+  AppImage sets bundleMediaFramework. CI build machines must have the
+  plugin packages installed for bundling (workflow apt lines).

@@ -12,7 +12,7 @@
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { downloadStore } from './downloadStore';
-import { isTauri, localFileUrl, streamUrlFor } from './platform';
+import { isTauri, localFileUrl, streamUrlFor, tauriStreamUrl } from './platform';
 import type { Track } from '../types/nuclear';
 
 class AudioEngine {
@@ -64,9 +64,14 @@ class AudioEngine {
       if (!this.audio?.src) return;
       const state = usePlayerStore.getState();
       if (!state.currentTrack) return;
+      const mediaError = this.audio.error;
+      const src = this.audio.src;
       state.setIsBuffering(false);
-      state.setPlaybackError('this track could not be streamed. try again, or skip to the next track.');
       state.pause();
+      void this.describeStreamFailure(src, mediaError).then((detail) => {
+        const current = usePlayerStore.getState();
+        if (current.currentTrack) current.setPlaybackError(detail);
+      });
     });
   }
 
@@ -132,7 +137,7 @@ class AudioEngine {
       if (track.source === 'local') {
         throw new Error('offline copy missing');
       }
-      return streamUrlFor(track);
+      return tauriStreamUrl(track);
     }
     // A completed download plays from IndexedDB, offline, EQ included.
     try {
@@ -187,11 +192,47 @@ class AudioEngine {
       if (err?.name === 'NotAllowedError') {
         usePlayerStore.getState().pause();
       } else {
-        usePlayerStore
-          .getState()
-          .setPlaybackError('this track could not be streamed. try again, or skip to the next track.');
+        const detail = await this.describeStreamFailure(src, this.audio?.error ?? null);
+        if (token !== this.playToken) return;
+        usePlayerStore.getState().setPlaybackError(detail);
         usePlayerStore.getState().pause();
       }
+    }
+  }
+
+  /**
+   * Turn a media error into a banner that says what actually failed:
+   * probe the stream URL with a 2-byte Range request and surface the
+   * server's status/detail (resolver errors arrive as plain text).
+   */
+  private async describeStreamFailure(
+    src: string,
+    mediaError: MediaError | null,
+  ): Promise<string> {
+    const generic = 'this track could not be streamed. try again, or skip to the next track.';
+    const codes: Record<number, string> = {
+      1: 'playback aborted',
+      2: 'network error',
+      3: 'decode error (codec)',
+      4: 'source not supported',
+    };
+    const mediaNote = mediaError
+      ? `media error ${mediaError.code} (${codes[mediaError.code] || 'unknown'})`
+      : '';
+    if (!src || src.startsWith('blob:')) {
+      return mediaNote ? `${generic} [${mediaNote}]` : generic;
+    }
+    try {
+      const resp = await fetch(src, { headers: { Range: 'bytes=0-1' } });
+      if (resp.ok || resp.status === 206) {
+        return mediaNote
+          ? `${generic} [stream server ok, ${mediaNote}]`
+          : generic;
+      }
+      const detail = (await resp.text().catch(() => '')).trim().slice(0, 300);
+      return `${generic} [${resp.status}${detail ? `: ${detail}` : ''}]`;
+    } catch (err: any) {
+      return `${generic} [stream unreachable: ${err?.message || err}${mediaNote ? `, ${mediaNote}` : ''}]`;
     }
   }
 

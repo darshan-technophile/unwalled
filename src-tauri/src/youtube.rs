@@ -80,6 +80,8 @@ pub struct AppState {
     session: Arc<Mutex<Option<Session>>>,
     resolved: Arc<Mutex<HashMap<String, (ResolvedAudio, Instant)>>>,
     pub downloads_dir: Arc<Mutex<Option<std::path::PathBuf>>>,
+    /// Base URL of the localhost stream server, set at startup.
+    pub stream_base: Arc<Mutex<Option<String>>>,
 }
 
 impl AppState {
@@ -94,6 +96,7 @@ impl AppState {
             session: Arc::new(Mutex::new(None)),
             resolved: Arc::new(Mutex::new(HashMap::new())),
             downloads_dir: Arc::new(Mutex::new(None)),
+            stream_base: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -495,6 +498,10 @@ async fn pick_audio(
         }
     }
     if candidates.is_empty() {
+        eprintln!(
+            "[unwalled resolve] {label} playability={status} formats={} audio-candidates=0",
+            formats.len()
+        );
         failures.push(format!("{label}:{status}/no-formats"));
         return None;
     }
@@ -509,7 +516,15 @@ async fn pick_audio(
             .get("contentLength")
             .and_then(|c| c.as_str())
             .and_then(|c| c.parse::<u64>().ok());
-        if !probe_audio_url(state, &url, content_length).await {
+        let probe_ok = probe_audio_url(state, &url, content_length).await;
+        eprintln!(
+            "[unwalled resolve] {label} playability={status} itag={} mime={} len={:?} probe={}",
+            itag(picked),
+            picked.get("mimeType").and_then(|m| m.as_str()).unwrap_or("?"),
+            content_length,
+            if probe_ok { "206" } else { "failed" }
+        );
+        if !probe_ok {
             failures.push(format!("{label}:itag{}/probe-failed", itag(picked)));
             continue;
         }
@@ -540,10 +555,12 @@ pub async fn resolve_audio(state: &AppState, video_id: &str) -> Result<ResolvedA
         let cache = state.resolved.lock().await;
         if let Some((audio, at)) = cache.get(video_id) {
             if at.elapsed() < RESOLVED_TTL {
+                eprintln!("[unwalled resolve] {video_id} cache hit itag={}", audio.itag);
                 return Ok(audio.clone());
             }
         }
     }
+    eprintln!("[unwalled resolve] {video_id} resolving via VISIONOS");
     let mut failures: Vec<String> = Vec::new();
 
     // Attempt 1: clean VISIONOS context + visitor data (smoke-verified).
@@ -584,13 +601,17 @@ pub async fn resolve_audio(state: &AppState, video_id: &str) -> Result<ResolvedA
         Err(e) => failures.push(format!("VISIONOS-session:{e}")),
     }
 
+    eprintln!(
+        "[unwalled resolve] {video_id} FAILED [{}]",
+        failures.join(" ")
+    );
     Err(format!(
         "could not get playable audio for this track [{}]",
         failures.join(" ")
     ))
 }
 
-async fn cache_resolved(state: &AppState, video_id: &str, audio: &ResolvedAudio) {
+pub(crate) async fn cache_resolved(state: &AppState, video_id: &str, audio: &ResolvedAudio) {
     let mut cache = state.resolved.lock().await;
     cache.insert(video_id.to_string(), (audio.clone(), Instant::now()));
 }
