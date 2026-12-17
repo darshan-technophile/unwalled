@@ -148,7 +148,18 @@ function extensionFor(mimeType: string): string {
  * token. So every candidate is probed with a ranged read past the
  * 1 MiB preview wall before it is accepted.
  */
-const CLIENT_CHAIN = ['VISIONOS', 'ANDROID_VR', 'IOS', 'TV', 'MWEB', 'WEB'];
+const CLIENT_CHAIN = [
+  'VISIONOS',
+  'ANDROID_VR',
+  'ANDROID',
+  'IOS',
+  'TV_EMBEDDED',
+  'WEB_EMBEDDED',
+  'TV',
+  'MWEB',
+  'WEB_CREATOR',
+  'WEB',
+];
 
 async function probeAudioUrl(url: string, contentLength: number | null): Promise<boolean> {
   const probeAt = contentLength && contentLength > 2 * 1024 * 1024 ? contentLength - 1024 : 1024 * 1024;
