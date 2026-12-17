@@ -46,7 +46,6 @@ Latest release, **v0.1.0**. Direct links, one tap per platform:
 | --- | --- | --- |
 | Android (arm64, Android 7+) | `Unwalled-android.apk` | [download .apk](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-android.apk) |
 | Windows 10/11 (64-bit) | `Unwalled-windows-x64-setup.exe` | [download .exe](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-windows-x64-setup.exe) |
-| Windows 10/11 (64-bit, MSI) | `Unwalled-windows-x64.msi` | [download .msi](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-windows-x64.msi) |
 | Linux (any distro) | `Unwalled-linux-x86_64.AppImage` | [download .AppImage](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-x86_64.AppImage) |
 | Linux (Debian/Ubuntu) | `Unwalled-linux-amd64.deb` | [download .deb](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-amd64.deb) |
 
@@ -66,7 +65,7 @@ also warn; choose **Install anyway**.
 
 **Windows** — SmartScreen will say **"Windows protected your PC"**. Click
 **More info**, then **Run anyway**. The `.exe` is the normal installer; the
-`.msi` is there if you prefer it.
+
 
 **Linux** — AppImage: make it executable and run it.
 
