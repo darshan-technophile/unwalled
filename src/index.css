@@ -1,0 +1,265 @@
+@import "tailwindcss";
+
+:root {
+  /* Light mode tokens (exact from prompt) */
+  --background: oklch(0.9163 0.0361 7.16);
+  --foreground: oklch(0% 0 0);
+  --muted: oklch(100% 0 0);
+  --muted-foreground: oklch(0% 0 0);
+  --card: oklch(0.8 0.12 4.56);
+  --card-foreground: oklch(0% 0 0);
+  --popover: oklch(0.8 0.12 4.56);
+  --popover-foreground: oklch(0% 0 0);
+  --input: oklch(100% 0 0);
+  --input-foreground: oklch(0% 0 0);
+  --primary: oklch(0.8 0.12 4.56);
+  --primary-foreground: oklch(0% 0 0);
+
+  /* Accents */
+  --accent-green: oklch(0.88 0.13 145);
+  --accent-yellow: oklch(0.8882 0.15 95);
+  --accent-purple: oklch(0.82 0.1 300);
+  --accent-blue: oklch(0.84 0.083 250);
+  --accent-orange: oklch(0.88 0.085 65);
+  --accent-cyan: oklch(0.88 0.09 200);
+  --accent-red: oklch(0.7327 0.2428 18);
+
+  /* Shadows (neo-brutalist) */
+  --shadow-x: 2px;
+  --shadow-y: 2px;
+  --shadow-blur: 0px;
+
+  /* Borders */
+  --border: oklch(0% 0 0);
+  --border-width: 2px;
+
+  /* Typography */
+  --font-size-base: 16px;
+  --font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-family-heading: 'Bricolage Grotesque', sans-serif;
+  --font-weight-normal: 400;
+  --font-weight-bold: 700;
+  --font-weight-extra-bold: 800;
+
+  /* Radius */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  /* Unwalled brand specific accents */
+  --color-unwalled-cyan: var(--accent-cyan);
+  --color-unwalled-yt: var(--accent-red);
+  --color-unwalled-sc: var(--accent-orange);
+  --color-unwalled-dz: var(--accent-blue);
+}
+
+.dark {
+  /* Dark mode tokens (exact from prompt) */
+  --background: oklch(0.22 0.03 5);
+  --foreground: oklch(0.9 0.008 5);
+  --muted: oklch(0.27 0.035 5);
+  --muted-foreground: oklch(0.9 0.008 5);
+  --card: oklch(0.5 0.1 5);
+  --card-foreground: oklch(0.95 0 0);
+  --popover: oklch(0.5 0.1 5);
+  --popover-foreground: oklch(0.95 0 0);
+  --input: oklch(0.15 0.02 5);
+  --input-foreground: oklch(0.93 0 0);
+  --primary: oklch(0.5 0.1 5);
+  --primary-foreground: oklch(0.95 0 0);
+
+  /* Accents */
+  --accent-green: oklch(0.88 0.13 145);
+  --accent-yellow: oklch(0.8882 0.15 95);
+  --accent-purple: oklch(0.82 0.1 300);
+  --accent-blue: oklch(0.84 0.083 250);
+  --accent-orange: oklch(0.88 0.085 65);
+  --accent-cyan: oklch(0.88 0.09 200);
+  --accent-red: oklch(0.7327 0.2428 18);
+
+  --border: oklch(0% 0 0);
+}
+
+@theme {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-input: var(--input);
+  --color-input-foreground: var(--input-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-border: var(--border);
+
+  --color-accent-green: var(--accent-green);
+  --color-accent-yellow: var(--accent-yellow);
+  --color-accent-purple: var(--accent-purple);
+  --color-accent-blue: var(--accent-blue);
+  --color-accent-orange: var(--accent-orange);
+  --color-accent-cyan: var(--accent-cyan);
+  --color-accent-red: var(--accent-red);
+
+  --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-heading: 'Bricolage Grotesque', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+}
+
+body {
+  margin: 0;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  overflow: hidden;
+  user-select: none;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-family-heading);
+}
+
+/* Custom Neo-Brutalist Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--background);
+  border-left: 1px solid var(--border);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-cyan);
+}
+
+/* Neo-Brutalist Core UI Classes */
+.neo-panel,
+.cyber-panel {
+  background-color: var(--muted);
+  color: var(--foreground);
+  border: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow-x) var(--shadow-y) var(--shadow-blur) var(--border);
+  border-radius: var(--radius-md);
+  transition: all 0.15s ease-in-out;
+}
+
+.neo-card {
+  background-color: var(--card);
+  color: var(--card-foreground);
+  border: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow-x) var(--shadow-y) var(--shadow-blur) var(--border);
+  border-radius: var(--radius-md);
+}
+
+.neo-button,
+.cyber-button {
+  background-color: var(--muted);
+  color: var(--foreground);
+  border: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow-x) var(--shadow-y) var(--shadow-blur) var(--border);
+  border-radius: var(--radius-sm);
+  font-weight: var(--font-weight-bold);
+  transition: all 0.12s ease-in-out;
+  cursor: pointer;
+}
+
+.neo-button:hover:not(:disabled),
+.cyber-button:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0px var(--border);
+}
+
+.neo-button:active:not(:disabled),
+.cyber-button:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0px var(--border);
+}
+
+.neo-button-accent,
+.cyber-button-accent {
+  background-color: var(--accent-cyan);
+  color: oklch(0% 0 0);
+  border: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow-x) var(--shadow-y) var(--shadow-blur) var(--border);
+  border-radius: var(--radius-sm);
+  font-weight: var(--font-weight-extra-bold);
+  transition: all 0.12s ease-in-out;
+  cursor: pointer;
+}
+
+.neo-button-accent:hover:not(:disabled),
+.cyber-button-accent:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0px var(--border);
+  filter: brightness(1.05);
+}
+
+.neo-button-accent:active:not(:disabled),
+.cyber-button-accent:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0px var(--border);
+}
+
+.neo-input {
+  background-color: var(--input);
+  color: var(--input-foreground);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-x) var(--shadow-y) var(--shadow-blur) var(--border);
+}
+
+.neo-input:focus {
+  outline: none;
+  border-color: var(--border);
+  box-shadow: 3px 3px 0px var(--accent-cyan);
+}
+
+.glow-cyan {
+  text-shadow: 0 0 8px var(--accent-cyan);
+}
+
+/* Range input styled for neo-brutalist audio scrubber */
+input[type="range"] {
+  appearance: none;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  height: 6px;
+  border-radius: var(--radius-sm);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 18px;
+  background: var(--accent-cyan);
+  border: 2px solid var(--border);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  box-shadow: 1px 1px 0px var(--border);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 18px;
+  background: var(--accent-cyan);
+  border: 2px solid var(--border);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  box-shadow: 1px 1px 0px var(--border);
+}

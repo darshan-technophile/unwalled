@@ -1,0 +1,6 @@
+{
+  "name": "Unwalled Web Music Player",
+  "description": "Neo-brutalist web music player mirroring Unwalled Player with multi-provider streaming from YouTube and SoundCloud, persistent playlists, favorites, and offline downloads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
