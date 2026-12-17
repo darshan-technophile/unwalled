@@ -163,6 +163,8 @@ interface CachedMinter {
   visitorData: string;
   expiresAt: number;
   mintsLeft: number;
+  applyGlobals: () => void;
+  restoreGlobals: () => void;
 }
 let minterPromise: Promise<CachedMinter> | null = null;
 
@@ -196,21 +198,24 @@ async function createMinter(): Promise<CachedMinter> {
       else delete g[key];
     }
   };
+  const applyGlobals = () => {
+    g.window = dom.window;
+    g.document = dom.window.document;
+    Object.defineProperty(g, 'navigator', { value: dom.window.navigator, configurable: true });
+    g.location = dom.window.location;
+    g.HTMLElement = dom.window.HTMLElement;
+    g.Node = dom.window.Node;
+    g.XMLHttpRequest = dom.window.XMLHttpRequest;
+    g.requestAnimationFrame = dom.window.requestAnimationFrame?.bind(dom.window);
+    g.cancelAnimationFrame = dom.window.cancelAnimationFrame?.bind(dom.window);
+    g.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+    g.matchMedia = dom.window.matchMedia?.bind(dom.window);
+    g.screen = dom.window.screen;
+    g.innerWidth = 1920;
+    g.innerHeight = 1080;
+  };
   try {
-  g.window = dom.window;
-  g.document = dom.window.document;
-  Object.defineProperty(g, 'navigator', { value: dom.window.navigator, configurable: true });
-  g.location = dom.window.location;
-  g.HTMLElement = dom.window.HTMLElement;
-  g.Node = dom.window.Node;
-  g.XMLHttpRequest = dom.window.XMLHttpRequest;
-  g.requestAnimationFrame = dom.window.requestAnimationFrame?.bind(dom.window);
-  g.cancelAnimationFrame = dom.window.cancelAnimationFrame?.bind(dom.window);
-  g.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
-  g.matchMedia = dom.window.matchMedia?.bind(dom.window);
-  g.screen = dom.window.screen;
-  g.innerWidth = 1920;
-  g.innerHeight = 1080;
+  applyGlobals();
 
   const challenge: any = await getChallenge({
     requestKey: POT_REQUEST_KEY,
@@ -262,6 +267,8 @@ async function createMinter(): Promise<CachedMinter> {
     // Refresh a little before the integrity token actually expires.
     expiresAt: Date.now() + Math.max(ttlMs - 5 * 60 * 1000, 60 * 1000),
     mintsLeft: Number(mintRefreshThreshold) || 100,
+    applyGlobals,
+    restoreGlobals,
   };
   } catch (err) {
     restoreGlobals();
@@ -282,8 +289,15 @@ async function mintPoToken(videoId: string): Promise<{ poToken: string; visitorD
     return mintPoToken(videoId);
   }
   cached.mintsLeft -= 1;
-  const poToken = await cached.minter.mintAsWebsafeString(videoId);
-  return { poToken, visitorData: cached.visitorData };
+  // The minter's signal function references window/document at mint
+  // time too ("window is not defined" live without this, 2026-12-17).
+  cached.applyGlobals();
+  try {
+    const poToken = await cached.minter.mintAsWebsafeString(videoId);
+    return { poToken, visitorData: cached.visitorData };
+  } finally {
+    cached.restoreGlobals();
+  }
 }
 
 /**
