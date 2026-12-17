@@ -91,17 +91,16 @@ export async function trendingYouTube(limit: number): Promise<ApiTrack[]> {
   return searchYouTube('trending music', limit);
 }
 
-let ytInstance: Awaited<ReturnType<typeof Innertube.create>> | null = null;
-async function getYouTubeInstance() {
-  if (!ytInstance) {
-    ytInstance = await Innertube.create({
-      // VISIONOS is deliberate: ANDROID/ANDROID_VR/iOS audio URLs are
-      // preview-limited (403 past the first megabyte) without a PO token,
-      // while VISIONOS URLs serve full ranged reads. Verified 2026-12-17.
-      client_type: 'VISIONOS' as any,
-    });
+type YtInstance = Awaited<ReturnType<typeof Innertube.create>>;
+const ytInstances = new Map<string, Promise<YtInstance>>();
+
+async function getYouTubeInstance(clientType = 'VISIONOS'): Promise<YtInstance> {
+  let pending = ytInstances.get(clientType);
+  if (!pending) {
+    pending = Innertube.create({ client_type: clientType as any });
+    ytInstances.set(clientType, pending);
   }
-  return ytInstance;
+  return pending;
 }
 
 export async function youtubeTrackMeta(videoId: string): Promise<ApiTrack> {
@@ -140,34 +139,83 @@ function extensionFor(mimeType: string): string {
   return 'm4a';
 }
 
+/**
+ * Client fallback chain. Which client yields a usable audio URL depends
+ * on where the request comes from: VISIONOS serves full ranged reads
+ * from a residential IP but returns no playable formats from Vercel's
+ * datacenter IPs (verified live 2026-12-17), while ANDROID_VR/iOS URLs
+ * can be preview-limited (403 past the first megabyte) without a PO
+ * token. So every candidate is probed with a ranged read past the
+ * 1 MiB preview wall before it is accepted.
+ */
+const CLIENT_CHAIN = ['VISIONOS', 'ANDROID_VR', 'IOS', 'TV', 'MWEB', 'WEB'];
+
+async function probeAudioUrl(url: string, contentLength: number | null): Promise<boolean> {
+  const probeAt = contentLength && contentLength > 2 * 1024 * 1024 ? contentLength - 1024 : 1024 * 1024;
+  try {
+    const resp = await fetch(url, {
+      headers: { Accept: '*/*', Range: `bytes=${probeAt}-${probeAt + 1023}` },
+      redirect: 'follow',
+    });
+    await resp.body?.cancel().catch(() => undefined);
+    return resp.status === 206;
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveYouTubeAudio(videoId: string): Promise<ResolvedAudio> {
   const cached = resolvedCache.get(videoId);
   if (cached && cached.expiresAt > Date.now()) return cached.audio;
 
-  const yt = await getYouTubeInstance();
-  const info: any = await yt.getBasicInfo(videoId);
-  const sd = info?.streaming_data;
-  const formats = [...(sd?.adaptive_formats || []), ...(sd?.formats || [])].filter((f: any) => f.url);
-  const audioOnly = formats.filter((f: any) => f.has_audio && !f.has_video);
-  const picked =
-    audioOnly.find((f: any) => f.itag === 140) ||
-    audioOnly.find((f: any) => String(f.mime_type || '').includes('audio/mp4')) ||
-    audioOnly[0] ||
-    formats.find((f: any) => f.has_audio);
+  const failures: string[] = [];
+  for (const clientType of CLIENT_CHAIN) {
+    try {
+      const yt = await getYouTubeInstance(clientType);
+      const info: any = await yt.getBasicInfo(videoId);
+      const status = info?.playability_status?.status || 'unknown';
+      const sd = info?.streaming_data;
+      const formats = [...(sd?.adaptive_formats || []), ...(sd?.formats || [])];
+      const audioOnly = formats.filter((f: any) => f.has_audio && !f.has_video);
+      const candidates = [
+        audioOnly.find((f: any) => f.itag === 140),
+        audioOnly.find((f: any) => String(f.mime_type || '').includes('audio/mp4')),
+        ...audioOnly,
+        formats.find((f: any) => f.has_audio),
+      ].filter((f: any, i: number, arr: any[]) => f && arr.indexOf(f) === i);
 
-  if (!picked?.url) {
-    throw new Error(`no playable audio format for ${videoId}`);
+      if (candidates.length === 0) {
+        failures.push(`${clientType}:${status}/no-formats`);
+        continue;
+      }
+      for (const picked of candidates) {
+        let url: string = picked.url || '';
+        if (!url && typeof picked.decipher === 'function') {
+          url = await picked.decipher((yt as any).session?.player).catch(() => '');
+        }
+        if (!url) continue;
+        const contentLength = picked.content_length ? Number(picked.content_length) : null;
+        if (!(await probeAudioUrl(url, contentLength))) {
+          failures.push(`${clientType}:itag${picked.itag}/probe-failed`);
+          continue;
+        }
+        const mimeType = String(picked.mime_type || 'audio/mp4').split(';')[0].trim();
+        const audio: ResolvedAudio = {
+          url,
+          mimeType,
+          extension: extensionFor(mimeType),
+          itag: picked.itag || 0,
+          contentLength,
+        };
+        resolvedCache.set(videoId, { audio, expiresAt: Date.now() + RESOLVED_TTL_MS });
+        return audio;
+      }
+      failures.push(`${clientType}:${status}/no-usable-url`);
+    } catch (err: any) {
+      failures.push(`${clientType}:${String(err?.message || err).slice(0, 80)}`);
+    }
   }
-  const mimeType = String(picked.mime_type || 'audio/mp4').split(';')[0].trim();
-  const audio: ResolvedAudio = {
-    url: picked.url,
-    mimeType,
-    extension: extensionFor(mimeType),
-    itag: picked.itag || 0,
-    contentLength: picked.content_length ? Number(picked.content_length) : null,
-  };
-  resolvedCache.set(videoId, { audio, expiresAt: Date.now() + RESOLVED_TTL_MS });
-  return audio;
+  throw new Error(`no playable audio format for ${videoId} [${failures.join(' ')}]`);
 }
 
 export function safeFilenameBase(artist: string, title: string): string {

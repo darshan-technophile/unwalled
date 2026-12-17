@@ -4,7 +4,7 @@
 - React 19 + Vite + TypeScript
 - Express server (`server.ts` for local dev) + Vercel serverless functions (`api/`)
 - Tailwind CSS v4, Zustand, TanStack Query, Sonner, Lucide React
-- YouTube search: `yt-search`; YouTube audio: `youtubei.js` (VISIONOS client, itag 140 m4a preferred; other clients' audio URLs are preview-limited to the first megabyte without a PO token, VISIONOS URLs serve full ranged reads)
+- YouTube search: `yt-search`; YouTube audio: `youtubei.js` client fallback chain (VISIONOS, ANDROID_VR, IOS, TV, MWEB, WEB; itag 140 m4a preferred). Which client works depends on egress IP: VISIONOS serves full ranged reads residentially but returns no playable formats from Vercel datacenter IPs, and some clients' URLs are preview-limited past 1 MiB without a PO token, so every candidate URL is probed with a ranged read past 1 MiB before acceptance. Relative imports in `api/*.ts` need the `.js` extension or the Vercel ESM runtime cannot find `api/lib/youtube`.
 - Lyrics: LRCLIB (free, no key, proper User-Agent)
 - Design: Hallmark Ultraviolet (see the stamp at the top of `src/index.css`); keep sloplint at 0 FAIL / 0 REFLEX
 
