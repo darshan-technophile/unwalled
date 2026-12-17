@@ -1,4 +1,4 @@
-import { fetchLyrics } from './lib/youtube';
+import { fetchLyrics } from './lib/youtube.js';
 
 export default async function handler(req: any, res: any) {
   const title = String(req.query.title || '').trim();

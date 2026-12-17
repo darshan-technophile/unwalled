@@ -1,4 +1,4 @@
-import { extractYouTubeVideoId, searchYouTube, youtubeTrackMeta } from './lib/youtube';
+import { extractYouTubeVideoId, searchYouTube, youtubeTrackMeta } from './lib/youtube.js';
 
 export default async function handler(req: any, res: any) {
   const query = String(req.query.q || '').trim();

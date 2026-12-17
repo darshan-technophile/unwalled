@@ -1,4 +1,4 @@
-import { trendingYouTube } from './lib/youtube';
+import { trendingYouTube } from './lib/youtube.js';
 
 export default async function handler(req: any, res: any) {
   const limit = Math.min(parseInt(String(req.query.limit || '24'), 10) || 24, 50);
