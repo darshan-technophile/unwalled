@@ -140,13 +140,161 @@ function extensionFor(mimeType: string): string {
 }
 
 /**
+ * PO-token minting (bgutils-js + jsdom). From Vercel's datacenter IPs
+ * every Innertube client returns LOGIN_REQUIRED with no formats; a
+ * BotGuard PO token + visitor_data makes VISIONOS return playable
+ * formats (probe-verified live from Vercel iad1, 2026-12-17: mint
+ * ~830 ms cold, ranged read past 2 MB -> 206). The minter/integrity
+ * token is cached in module scope (12 h TTL, refresh after
+ * mintRefreshThreshold mints); tokens are content-bound per video.
+ *
+ * Traps, all hit during the probe:
+ * - Dynamic import() only: static imports of jsdom/bgutils-js hit
+ *   ERR_REQUIRE_ESM in Vercel's function loader.
+ * - jsdom pinned ^26.1.0: newer jsdom breaks the loader/bundle.
+ * - Variant B execution: jsdom globals assigned onto Node globalThis
+ *   and the BotGuard interpreter run via new Function in Node scope.
+ *   Running it inside the jsdom window fails with APF:Failed.
+ */
+const POT_REQUEST_KEY = 'O43z0dpjhgX20SCx4KAo';
+
+interface CachedMinter {
+  minter: any;
+  visitorData: string;
+  expiresAt: number;
+  mintsLeft: number;
+}
+let minterPromise: Promise<CachedMinter> | null = null;
+
+async function createMinter(): Promise<CachedMinter> {
+  const { JSDOM } = await import('jsdom');
+  const { BotGuardClient, getChallenge } = await import('bgutils-js/botguard');
+  const { WebPoMinter } = await import('bgutils-js/webpo');
+  const { GOOG_API_KEY, GOOG_BASE_URL } = await import('bgutils-js/utils');
+
+  const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', {
+    url: 'https://www.youtube.com/',
+    pretendToBeVisual: true,
+    runScripts: 'dangerously',
+  });
+  const g: any = globalThis;
+  // Save overwritten globals and restore them once the minter exists:
+  // leaving jsdom's XMLHttpRequest etc. on globalThis breaks yt-search
+  // in the same process (local dev server; verified 2026-12-17).
+  const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
+  const saveGlobal = (key: string) => {
+    if (!savedGlobals.has(key)) savedGlobals.set(key, Object.getOwnPropertyDescriptor(g, key));
+  };
+  for (const key of [
+    'window', 'document', 'navigator', 'location', 'HTMLElement', 'Node',
+    'XMLHttpRequest', 'requestAnimationFrame', 'cancelAnimationFrame',
+    'getComputedStyle', 'matchMedia', 'screen', 'innerWidth', 'innerHeight',
+  ]) saveGlobal(key);
+  const restoreGlobals = () => {
+    for (const [key, descriptor] of savedGlobals) {
+      if (descriptor) Object.defineProperty(g, key, descriptor);
+      else delete g[key];
+    }
+  };
+  try {
+  g.window = dom.window;
+  g.document = dom.window.document;
+  Object.defineProperty(g, 'navigator', { value: dom.window.navigator, configurable: true });
+  g.location = dom.window.location;
+  g.HTMLElement = dom.window.HTMLElement;
+  g.Node = dom.window.Node;
+  g.XMLHttpRequest = dom.window.XMLHttpRequest;
+  g.requestAnimationFrame = dom.window.requestAnimationFrame?.bind(dom.window);
+  g.cancelAnimationFrame = dom.window.cancelAnimationFrame?.bind(dom.window);
+  g.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+  g.matchMedia = dom.window.matchMedia?.bind(dom.window);
+  g.screen = dom.window.screen;
+  g.innerWidth = 1920;
+  g.innerHeight = 1080;
+
+  const challenge: any = await getChallenge({
+    requestKey: POT_REQUEST_KEY,
+    fetchFunction: (url: any, options: any) => fetch(url, options),
+  });
+  let interpreterJavascript =
+    challenge.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue;
+  if (!interpreterJavascript && challenge.interpreterUrl) {
+    const u = challenge.interpreterUrl.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;
+    const resp = await fetch(u.startsWith('http') ? u : `https:${u}`);
+    interpreterJavascript = await resp.text();
+  }
+  if (!interpreterJavascript) throw new Error('no botguard interpreter javascript');
+  new Function(interpreterJavascript)();
+
+  const botguard = await BotGuardClient.create({
+    program: challenge.program,
+    globalName: challenge.globalName,
+    globalObject: globalThis,
+  });
+  const webPoSignalOutput: any[] = [];
+  const botguardResponse = await botguard.snapshot({ webPoSignalOutput });
+
+  const itResp = await fetch(`${GOOG_BASE_URL}/$rpc/google.internal.waa.v1.Waa/GenerateIT`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json+protobuf',
+      'x-goog-api-key': GOOG_API_KEY,
+      'x-user-agent': 'grpc-web-javascript/0.1',
+    },
+    body: JSON.stringify([POT_REQUEST_KEY, botguardResponse]),
+  });
+  const itJson: any = await itResp.json();
+  const [integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken] =
+    Array.isArray(itJson) ? itJson : [];
+  if (!integrityToken) throw new Error(`no integrity token (GenerateIT ${itResp.status})`);
+
+  const minter = await WebPoMinter.create(
+    { integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken },
+    webPoSignalOutput as any,
+  );
+  restoreGlobals();
+  const ytBase: any = await Innertube.create({ client_type: 'WEB' as any });
+  const visitorData = ytBase.session.context.client.visitorData;
+  const ttlMs = (Number(estimatedTtlSecs) || 43200) * 1000;
+  return {
+    minter,
+    visitorData,
+    // Refresh a little before the integrity token actually expires.
+    expiresAt: Date.now() + Math.max(ttlMs - 5 * 60 * 1000, 60 * 1000),
+    mintsLeft: Number(mintRefreshThreshold) || 100,
+  };
+  } catch (err) {
+    restoreGlobals();
+    throw err;
+  }
+}
+
+async function mintPoToken(videoId: string): Promise<{ poToken: string; visitorData: string }> {
+  if (!minterPromise) {
+    minterPromise = createMinter().catch((err) => {
+      minterPromise = null;
+      throw err;
+    });
+  }
+  const cached = await minterPromise;
+  if (cached.expiresAt <= Date.now() || cached.mintsLeft <= 0) {
+    minterPromise = null;
+    return mintPoToken(videoId);
+  }
+  cached.mintsLeft -= 1;
+  const poToken = await cached.minter.mintAsWebsafeString(videoId);
+  return { poToken, visitorData: cached.visitorData };
+}
+
+/**
  * Client fallback chain. Which client yields a usable audio URL depends
  * on where the request comes from: VISIONOS serves full ranged reads
  * from a residential IP but returns no playable formats from Vercel's
  * datacenter IPs (verified live 2026-12-17), while ANDROID_VR/iOS URLs
  * can be preview-limited (403 past the first megabyte) without a PO
- * token. So every candidate is probed with a ranged read past the
- * 1 MiB preview wall before it is accepted.
+ * token. So VISIONOS+pot is tried first, then the plain chain, and
+ * every candidate is probed with a ranged read past the 1 MiB preview
+ * wall before it is accepted.
  */
 const CLIENT_CHAIN = [
   'VISIONOS',
@@ -175,53 +323,86 @@ async function probeAudioUrl(url: string, contentLength: number | null): Promise
   }
 }
 
+async function pickAudioFromInfo(
+  yt: any,
+  info: any,
+  label: string,
+  failures: string[],
+): Promise<ResolvedAudio | null> {
+  const status = info?.playability_status?.status || 'unknown';
+  const sd = info?.streaming_data;
+  const formats = [...(sd?.adaptive_formats || []), ...(sd?.formats || [])];
+  const audioOnly = formats.filter((f: any) => f.has_audio && !f.has_video);
+  const candidates = [
+    audioOnly.find((f: any) => f.itag === 140),
+    audioOnly.find((f: any) => String(f.mime_type || '').includes('audio/mp4')),
+    ...audioOnly,
+    formats.find((f: any) => f.has_audio),
+  ].filter((f: any, i: number, arr: any[]) => f && arr.indexOf(f) === i);
+
+  if (candidates.length === 0) {
+    failures.push(`${label}:${status}/no-formats`);
+    return null;
+  }
+  for (const picked of candidates) {
+    let url: string = picked.url || '';
+    if (!url && typeof picked.decipher === 'function') {
+      url = await picked.decipher((yt as any).session?.player).catch(() => '');
+    }
+    if (!url) continue;
+    const contentLength = picked.content_length ? Number(picked.content_length) : null;
+    if (!(await probeAudioUrl(url, contentLength))) {
+      failures.push(`${label}:itag${picked.itag}/probe-failed`);
+      continue;
+    }
+    const mimeType = String(picked.mime_type || 'audio/mp4').split(';')[0].trim();
+    return {
+      url,
+      mimeType,
+      extension: extensionFor(mimeType),
+      itag: picked.itag || 0,
+      contentLength,
+    };
+  }
+  failures.push(`${label}:${status}/no-usable-url`);
+  return null;
+}
+
 export async function resolveYouTubeAudio(videoId: string): Promise<ResolvedAudio> {
   const cached = resolvedCache.get(videoId);
   if (cached && cached.expiresAt > Date.now()) return cached.audio;
 
   const failures: string[] = [];
+
+  // First: VISIONOS with a minted PO token. This is the only path that
+  // works from Vercel's datacenter IPs (probe-verified 2026-12-17).
+  try {
+    const { poToken, visitorData } = await mintPoToken(videoId);
+    const yt: any = await Innertube.create({
+      client_type: 'VISIONOS' as any,
+      po_token: poToken,
+      visitor_data: visitorData,
+    });
+    const info: any = await yt.getBasicInfo(videoId);
+    const audio = await pickAudioFromInfo(yt, info, 'VISIONOS+pot', failures);
+    if (audio) {
+      resolvedCache.set(videoId, { audio, expiresAt: Date.now() + RESOLVED_TTL_MS });
+      return audio;
+    }
+  } catch (err: any) {
+    failures.push(`VISIONOS+pot:${String(err?.message || err).slice(0, 80)}`);
+  }
+
+  // Fallback: plain client chain (works from residential IPs).
   for (const clientType of CLIENT_CHAIN) {
     try {
       const yt = await getYouTubeInstance(clientType);
       const info: any = await yt.getBasicInfo(videoId);
-      const status = info?.playability_status?.status || 'unknown';
-      const sd = info?.streaming_data;
-      const formats = [...(sd?.adaptive_formats || []), ...(sd?.formats || [])];
-      const audioOnly = formats.filter((f: any) => f.has_audio && !f.has_video);
-      const candidates = [
-        audioOnly.find((f: any) => f.itag === 140),
-        audioOnly.find((f: any) => String(f.mime_type || '').includes('audio/mp4')),
-        ...audioOnly,
-        formats.find((f: any) => f.has_audio),
-      ].filter((f: any, i: number, arr: any[]) => f && arr.indexOf(f) === i);
-
-      if (candidates.length === 0) {
-        failures.push(`${clientType}:${status}/no-formats`);
-        continue;
-      }
-      for (const picked of candidates) {
-        let url: string = picked.url || '';
-        if (!url && typeof picked.decipher === 'function') {
-          url = await picked.decipher((yt as any).session?.player).catch(() => '');
-        }
-        if (!url) continue;
-        const contentLength = picked.content_length ? Number(picked.content_length) : null;
-        if (!(await probeAudioUrl(url, contentLength))) {
-          failures.push(`${clientType}:itag${picked.itag}/probe-failed`);
-          continue;
-        }
-        const mimeType = String(picked.mime_type || 'audio/mp4').split(';')[0].trim();
-        const audio: ResolvedAudio = {
-          url,
-          mimeType,
-          extension: extensionFor(mimeType),
-          itag: picked.itag || 0,
-          contentLength,
-        };
+      const audio = await pickAudioFromInfo(yt, info, clientType, failures);
+      if (audio) {
         resolvedCache.set(videoId, { audio, expiresAt: Date.now() + RESOLVED_TTL_MS });
         return audio;
       }
-      failures.push(`${clientType}:${status}/no-usable-url`);
     } catch (err: any) {
       failures.push(`${clientType}:${String(err?.message || err).slice(0, 80)}`);
     }
