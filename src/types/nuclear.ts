@@ -18,6 +18,7 @@ export interface Track {
   source: AudioSource;
   sourceId: string; // YouTube video id for youtube tracks
   streamUrl?: string;
+  localPath?: string; // downloaded file on disk (Tauri app only)
   lyrics?: string;
   bitrate?: string;
   playCount?: number;
@@ -47,6 +48,7 @@ export interface DownloadItem {
   fileSize?: string;
   fileSizeBytes?: number;
   fileName?: string;
+  localPath?: string; // downloaded file on disk (Tauri app only)
   mimeType?: string;
   downloadedAt?: string;
   error?: string;

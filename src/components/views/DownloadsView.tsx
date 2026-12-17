@@ -1,34 +1,76 @@
-import React from 'react';
-import { Download, Play, Trash2, CheckCircle2, Clock, FileAudio, Music, RotateCcw } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Download, Play, Trash2, CheckCircle2, Clock, FileAudio, Music, RotateCcw, FolderOpen } from 'lucide-react';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { formatDuration } from '../../utils/audioMath';
 import { toast } from 'sonner';
+import {
+  downloadsDir,
+  isTauri,
+  listLocalDownloads,
+  openDownloadsFolder,
+  saveDownloadToDevice,
+} from '../../services/platform';
+import type { DownloadItem } from '../../types/nuclear';
 
 export const DownloadsView: React.FC = () => {
   const downloads = useLibraryStore((s) => s.downloads);
   const removeDownload = useLibraryStore((s) => s.removeDownload);
   const startDownload = useLibraryStore((s) => s.startDownload);
+  const mergeLocalDownloads = useLibraryStore((s) => s.mergeLocalDownloads);
   const playTrack = usePlayerStore((s) => s.playTrack);
+  const inApp = isTauri();
+  const [folderPath, setFolderPath] = useState<string | null>(null);
+
+  // In the app, downloads are real files: scan the folder on mount and
+  // merge whatever is on disk into the library.
+  useEffect(() => {
+    if (!inApp) return;
+    let cancelled = false;
+    listLocalDownloads()
+      .then((files) => {
+        if (!cancelled) mergeLocalDownloads(files);
+      })
+      .catch(() => {
+        if (!cancelled) toast.error('the downloads folder could not be read');
+      });
+    downloadsDir()
+      .then((dir) => {
+        if (!cancelled) setFolderPath(dir);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [inApp, mergeLocalDownloads]);
 
   const completed = downloads.filter((d) => d.status === 'completed');
   const inProgress = downloads.filter((d) => d.status === 'downloading' || d.status === 'pending');
   const failed = downloads.filter((d) => d.status === 'error');
 
-  const handleSaveFile = (d: any) => {
-    const videoId = d.track.sourceId || d.track.id.replace(/^yt_/, '');
-    const a = document.createElement('a');
-    a.href = `/api/download?sourceId=${encodeURIComponent(videoId)}&title=${encodeURIComponent(d.track.title)}&artist=${encodeURIComponent(d.track.artist)}`;
-    a.download = d.fileName || '';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    toast.info(`saving "${d.track.title}" to this device`);
+  const handleSaveFile = (d: DownloadItem) => {
+    saveDownloadToDevice(d).catch(() => toast.error('the file could not be saved'));
+    toast.info(
+      inApp
+        ? 'opening the downloads folder'
+        : `saving "${d.track.title}" to this device`,
+    );
   };
+
+  const handleOpenFolder = () => {
+    openDownloadsFolder().catch(() => toast.error('the downloads folder could not be opened'));
+  };
+
+  const playDownload = (d: DownloadItem) =>
+    playTrack({ ...d.track, source: 'local' as const, localPath: d.localPath });
 
   const handlePlayAllOffline = () => {
     if (completed.length > 0) {
-      const tracks = completed.map((d) => ({ ...d.track, source: 'local' as const }));
+      const tracks = completed.map((d) => ({
+        ...d.track,
+        source: 'local' as const,
+        localPath: d.localPath,
+      }));
       playTrack(tracks[0], tracks);
       toast.success(`playing offline library (${tracks.length} tracks)`);
     }
@@ -45,14 +87,27 @@ export const DownloadsView: React.FC = () => {
           <p className="mt-1 text-sm text-muted">
             {completed.length} tracks saved offline, ready without a connection.
           </p>
+          {inApp && folderPath && (
+            <p className="meta mt-1 max-w-full truncate" title={folderPath}>
+              {folderPath}
+            </p>
+          )}
         </div>
 
-        {completed.length > 0 && (
-          <button onClick={handlePlayAllOffline} className="btn btn-primary min-h-11 sm:min-h-10">
-            <Play className="h-4 w-4 fill-current" />
-            play all offline
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {inApp && (
+            <button onClick={handleOpenFolder} className="btn min-h-11 sm:min-h-10">
+              <FolderOpen className="h-4 w-4" />
+              open folder
+            </button>
+          )}
+          {completed.length > 0 && (
+            <button onClick={handlePlayAllOffline} className="btn btn-primary min-h-11 sm:min-h-10">
+              <Play className="h-4 w-4 fill-current" />
+              play all offline
+            </button>
+          )}
+        </div>
       </div>
 
       {inProgress.length > 0 && (
@@ -168,7 +223,7 @@ export const DownloadsView: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
                     <h4
-                      onClick={() => playTrack({ ...item.track, source: 'local' })}
+                      onClick={() => playDownload(item)}
                       className="cursor-pointer truncate text-sm font-medium text-ink hover:text-accent"
                     >
                       {item.track.title}
@@ -185,7 +240,7 @@ export const DownloadsView: React.FC = () => {
 
                 <div className="flex shrink-0 items-center">
                   <button
-                    onClick={() => playTrack({ ...item.track, source: 'local' })}
+                    onClick={() => playDownload(item)}
                     className="icon-btn icon-btn-wide h-11 min-w-10 sm:h-10"
                     title="play track"
                     aria-label={`Play ${item.track.title}`}
@@ -197,11 +252,15 @@ export const DownloadsView: React.FC = () => {
                   <button
                     onClick={() => handleSaveFile(item)}
                     className="icon-btn icon-btn-wide h-11 min-w-10 sm:h-10"
-                    title="save the audio file to this device"
-                    aria-label={`Save ${item.track.title} to this device`}
+                    title={inApp ? 'open the folder holding this file' : 'save the audio file to this device'}
+                    aria-label={
+                      inApp
+                        ? `Open the folder holding ${item.track.title}`
+                        : `Save ${item.track.title} to this device`
+                    }
                   >
-                    <Download className="h-4 w-4" />
-                    <span className="hidden sm:inline">save file</span>
+                    {inApp ? <FolderOpen className="h-4 w-4" /> : <Download className="h-4 w-4" />}
+                    <span className="hidden sm:inline">{inApp ? 'folder' : 'save file'}</span>
                   </button>
 
                   <button

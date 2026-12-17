@@ -2,7 +2,13 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { toast } from 'sonner';
 import type { Track, Playlist, DownloadItem, PlayerSettings } from '../types/nuclear';
-import { downloadStore } from '../services/downloadStore';
+import {
+  deleteLocalDownload,
+  downloadTrack,
+  isTauri,
+  streamUrlFor,
+  type LocalDownload,
+} from '../services/platform';
 
 interface LibraryState {
   favorites: Track[];
@@ -25,6 +31,7 @@ interface LibraryState {
   // Downloads
   startDownload: (track: Track) => Promise<void>;
   removeDownload: (id: string) => void;
+  mergeLocalDownloads: (files: LocalDownload[]) => void;
   isDownloaded: (trackId: string) => boolean;
 
   // History
@@ -50,12 +57,28 @@ function isPlayableTrack(track: any): track is Track {
 }
 
 function cleanTrack(track: Track): Track {
-  const videoId = track.sourceId || track.id.replace(/^yt_/, '');
   return {
     ...track,
     duration: track.duration || 0,
-    streamUrl:
-      track.source === 'youtube' ? `/api/stream?sourceId=${encodeURIComponent(videoId)}` : undefined,
+    streamUrl: track.source === 'youtube' ? streamUrlFor(track) : undefined,
+  };
+}
+
+/** Track metadata for a file found on disk with no library entry yet. */
+function trackFromLocalFile(file: LocalDownload): Track {
+  const base = file.name.replace(/\.[^.]+$/, '').replace(/\s*\[[A-Za-z0-9_-]{11}\]\s*$/, '');
+  const split = base.indexOf(' - ');
+  const artist = split > 0 ? base.slice(0, split).trim() : 'unknown artist';
+  const title = (split > 0 ? base.slice(split + 3) : base).trim() || file.name;
+  return {
+    id: file.videoId ? `yt_${file.videoId}` : `local-${file.path}`,
+    title,
+    artist,
+    duration: 0,
+    thumbnail: file.videoId ? `https://i.ytimg.com/vi/${file.videoId}/hqdefault.jpg` : '',
+    source: 'local',
+    sourceId: file.videoId || '',
+    localPath: file.path,
   };
 }
 
@@ -179,72 +202,17 @@ export const useLibraryStore = create<LibraryState>()(
           }));
 
         try {
-          const videoId = track.sourceId || track.id.replace(/^yt_/, '');
-          const resp = await fetch(
-            `/api/download?sourceId=${encodeURIComponent(videoId)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`,
-          );
-          if (!resp.ok || !resp.body) {
-            let detail = '';
-            try {
-              const body = await resp.json();
-              detail = body?.detail || body?.error || '';
-            } catch {}
-            throw new Error(detail || `download request failed (${resp.status})`);
-          }
-
-          const disposition = resp.headers.get('content-disposition') || '';
-          const utf8Name = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-          const plainName = disposition.match(/filename="([^"]+)"/i)?.[1];
-          const fileName = utf8Name
-            ? decodeURIComponent(utf8Name)
-            : plainName || `${track.artist} - ${track.title}.m4a`;
-          const mimeType = (resp.headers.get('content-type') || 'audio/mp4').split(';')[0].trim();
-          const total = Number(resp.headers.get('content-length') || 0);
-
-          const reader = resp.body.getReader();
-          const chunks: BlobPart[] = [];
-          let received = 0;
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value) {
-              chunks.push(value.slice().buffer as ArrayBuffer);
-              received += value.byteLength;
-              if (total > 0) {
-                patch({ progress: Math.min(99, Math.floor((received / total) * 100)) });
-              }
-            }
-          }
-          const blob = new Blob(chunks, { type: mimeType });
-          if (blob.size === 0) throw new Error('download returned no audio bytes');
-
-          // Save the file to the device.
-          const deviceUrl = URL.createObjectURL(blob);
-          const anchor = document.createElement('a');
-          anchor.href = deviceUrl;
-          anchor.download = fileName;
-          document.body.appendChild(anchor);
-          anchor.click();
-          anchor.remove();
-          setTimeout(() => URL.revokeObjectURL(deviceUrl), 4000);
-
-          // Keep a copy in IndexedDB for offline in-app playback.
-          await downloadStore.put({
-            id: downloadId,
-            blob,
-            fileName,
-            mimeType,
-            sizeBytes: blob.size,
-            savedAt: new Date().toISOString(),
+          const result = await downloadTrack(track, ({ progress }) => {
+            if (progress > 0) patch({ progress });
           });
-
           patch({
             status: 'completed',
             progress: 100,
-            fileName,
-            mimeType,
-            fileSizeBytes: blob.size,
-            fileSize: formatBytes(blob.size),
+            fileName: result.fileName,
+            localPath: result.localPath,
+            mimeType: result.mimeType,
+            fileSizeBytes: result.fileSizeBytes || undefined,
+            fileSize: result.fileSizeBytes ? formatBytes(result.fileSizeBytes) : undefined,
             downloadedAt: new Date().toISOString(),
             error: undefined,
           });
@@ -257,10 +225,81 @@ export const useLibraryStore = create<LibraryState>()(
       },
 
       removeDownload: (id) => {
+        const item = get().downloads.find((d) => d.id === id);
         set((state) => ({
           downloads: state.downloads.filter((d) => d.id !== id),
         }));
-        downloadStore.remove(id).catch(() => {});
+        if (item) {
+          // Tauri: deletes the file. Web: deletes the IndexedDB copy.
+          deleteLocalDownload(item).catch(() => {
+            toast.error(
+              isTauri()
+                ? 'removed from the list, but the file could not be deleted'
+                : 'removed from the list, but the offline copy could not be deleted',
+            );
+          });
+        }
+      },
+
+      // Tauri: fold the on-disk downloads scan into the library. Known
+      // tracks adopt the file's path/size, unknown files become offline
+      // entries, and completed entries whose file is gone are marked
+      // for a fresh download instead of pretending to be playable.
+      mergeLocalDownloads: (files) => {
+        set((state) => {
+          const byVideoId = new Map(files.filter((f) => f.videoId).map((f) => [f.videoId!, f]));
+          const byPath = new Map(files.map((f) => [f.path, f]));
+          const claimed = new Set<string>();
+
+          const downloads = state.downloads.map((d) => {
+            if (d.status === 'downloading' || d.status === 'pending') return d;
+            const videoId = d.track.sourceId || d.track.id.replace(/^yt_/, '');
+            const file = (d.localPath && byPath.get(d.localPath)) || byVideoId.get(videoId);
+            if (file) {
+              claimed.add(file.path);
+              return {
+                ...d,
+                status: 'completed' as const,
+                progress: 100,
+                localPath: file.path,
+                fileName: file.name,
+                fileSizeBytes: file.size || d.fileSizeBytes,
+                fileSize: file.size ? formatBytes(file.size) : d.fileSize,
+                error: undefined,
+              };
+            }
+            if (d.status === 'completed' && d.localPath) {
+              return {
+                ...d,
+                status: 'error' as const,
+                progress: 0,
+                localPath: undefined,
+                error: 'the downloaded file is missing. download it again.',
+              };
+            }
+            return d;
+          });
+
+          const discovered = files
+            .filter((f) => !claimed.has(f.path))
+            .map((file): DownloadItem => {
+              const track = trackFromLocalFile(file);
+              return {
+                id: `dl-${track.id}`,
+                track,
+                status: 'completed',
+                progress: 100,
+                fileName: file.name,
+                localPath: file.path,
+                mimeType: 'audio/mp4',
+                fileSizeBytes: file.size || undefined,
+                fileSize: file.size ? formatBytes(file.size) : undefined,
+              };
+            })
+            .filter((item) => !downloads.some((d) => d.id === item.id));
+
+          return { downloads: [...discovered, ...downloads] };
+        });
       },
 
       isDownloaded: (trackId) => {

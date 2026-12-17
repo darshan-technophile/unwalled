@@ -5,6 +5,7 @@ import type { Track, SearchResults } from '../../types/nuclear';
 import { TrackRow } from '../TrackRow';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { toast } from 'sonner';
+import { searchTracks } from '../../services/platform';
 
 interface SearchViewProps {
   initialQuery?: string;
@@ -21,11 +22,12 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
   const { data, isLoading, isFetching, error, refetch } = useQuery<SearchResults>({
     queryKey: ['search', activeQuery],
-    queryFn: async () => {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(activeQuery)}&limit=25`);
-      if (!res.ok) throw new Error('search failed');
-      return res.json();
-    },
+    queryFn: async (): Promise<SearchResults> => ({
+      tracks: await searchTracks(activeQuery, 25),
+      albums: [],
+      artists: [],
+      provider: 'youtube',
+    }),
     staleTime: 1000 * 60 * 5,
     enabled: !!activeQuery.trim(),
   });

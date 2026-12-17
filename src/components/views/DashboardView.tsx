@@ -6,6 +6,7 @@ import { useLibraryStore } from '../../store/useLibraryStore';
 import { TrackRow } from '../TrackRow';
 import type { Track } from '../../types/nuclear';
 import { toast } from 'sonner';
+import { trendingTracks } from '../../services/platform';
 
 interface DashboardViewProps {
   onSearchGenre: (query: string) => void;
@@ -21,11 +22,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const { data, isLoading, error, refetch } = useQuery<{ tracks: Track[] }>({
     queryKey: ['top-tracks'],
-    queryFn: async () => {
-      const res = await fetch('/api/top-tracks');
-      if (!res.ok) throw new Error('Failed to load top tracks');
-      return res.json();
-    },
+    queryFn: async () => ({ tracks: await trendingTracks() }),
     staleTime: 1000 * 60 * 10,
   });
 

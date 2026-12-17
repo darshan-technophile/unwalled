@@ -1,0 +1,1 @@
+{"$schema":"../gen/schemas/desktop-schema.json","description":"Default capability for the main window. Custom commands (search_tracks, download_track, ...) are app commands and are not ACL-gated; core:default covers events (download-progress) and window basics.","identifier":"default","permissions":["core:default"],"windows":["main"]}

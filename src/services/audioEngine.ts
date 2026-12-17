@@ -1,13 +1,18 @@
 /**
  * Audio engine: one HTML5 audio element for every track.
  *
- * YouTube tracks stream same-origin from /api/stream (proxied m4a), and
- * downloaded tracks play from an IndexedDB blob, so the Web Audio graph
- * (5-band EQ, analyser) applies to everything that plays.
+ * YouTube tracks stream same-origin from /api/stream on the web (the
+ * native `unwalled` protocol in the Tauri app), and downloaded tracks
+ * play from an IndexedDB blob on the web or the saved file in the app,
+ * so the Web Audio graph (5-band EQ, analyser) applies to everything.
+ * crossOrigin is set so those protocol responses are CORS-clean for
+ * the Web Audio graph instead of tainting it into silence; the native
+ * protocol handlers must answer with Access-Control-Allow-Origin.
  */
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { downloadStore } from './downloadStore';
+import { isTauri, localFileUrl, streamUrlFor } from './platform';
 import type { Track } from '../types/nuclear';
 
 class AudioEngine {
@@ -25,6 +30,7 @@ class AudioEngine {
     if (this.audio) return;
     this.audio = new Audio();
     this.audio.preload = 'auto';
+    this.audio.crossOrigin = 'anonymous';
 
     this.audio.addEventListener('timeupdate', () => {
       if (this.audio) usePlayerStore.getState().setCurrentTime(this.audio.currentTime);
@@ -114,6 +120,20 @@ class AudioEngine {
   }
 
   private async resolveSrc(track: Track): Promise<string> {
+    if (isTauri()) {
+      // A completed download plays from its file on disk, offline.
+      const localPath =
+        track.localPath ||
+        useLibraryStore
+          .getState()
+          .downloads.find((d) => d.track.id === track.id && d.status === 'completed')
+          ?.localPath;
+      if (localPath) return localFileUrl(localPath);
+      if (track.source === 'local') {
+        throw new Error('offline copy missing');
+      }
+      return streamUrlFor(track);
+    }
     // A completed download plays from IndexedDB, offline, EQ included.
     try {
       const stored = await downloadStore.get(`dl-${track.id}`);
@@ -128,8 +148,7 @@ class AudioEngine {
     if (track.source === 'local') {
       throw new Error('offline copy missing');
     }
-    const videoId = track.sourceId || track.id.replace(/^yt_/, '');
-    return `/api/stream?sourceId=${encodeURIComponent(videoId)}`;
+    return streamUrlFor(track);
   }
 
   public async playTrack(track: Track) {
@@ -153,7 +172,7 @@ class AudioEngine {
     }
     if (token !== this.playToken || !this.audio) return;
 
-    this.currentSrcKey = `${track.id}:${src.startsWith('blob:') ? 'offline' : 'stream'}`;
+    this.currentSrcKey = `${track.id}:${src.startsWith('blob:') || src.includes('asset') ? 'offline' : 'stream'}`;
     this.audio.src = src;
     this.audio.currentTime = 0;
     const { volume, isMuted } = usePlayerStore.getState();

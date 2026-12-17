@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Music2, RefreshCw } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { audioEngine } from '../services/audioEngine';
+import { fetchLyrics } from '../services/platform';
 
 interface SyncedLine {
   time: number;
@@ -52,21 +53,13 @@ export const LyricsModal: React.FC = () => {
     setLyricsText('');
     lastScrolledIndex.current = -1;
 
-    const params = new URLSearchParams({ title: trackTitle, artist: trackArtist || '' });
-    if (trackDuration) params.set('duration', String(Math.round(trackDuration)));
-
-    fetch(`/api/lyrics?${params.toString()}`)
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data?.detail || data?.error || `lyrics request failed (${res.status})`);
-        return data;
-      })
+    fetchLyrics(trackTitle, trackArtist || '', trackDuration)
       .then((data) => {
         if (cancelled) return;
-        const synced = data.syncedLyrics ? parseSynced(data.syncedLyrics) : [];
+        const synced = data?.syncedLyrics ? parseSynced(data.syncedLyrics) : [];
         setSyncedLines(synced);
-        setLyricsText(data.plainLyrics || '');
-        setNotFound(synced.length === 0 && !data.plainLyrics);
+        setLyricsText(data?.plainLyrics || '');
+        setNotFound(synced.length === 0 && !data?.plainLyrics);
       })
       .catch(() => {
         if (!cancelled) setFailed(true);
