@@ -249,15 +249,18 @@ async function resolveWithPoToken(
     const [integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken] =
       Array.isArray(itJson) ? itJson : [];
     if (!integrityToken) throw new Error(`no integrity token (GenerateIT ${itResp.status})`);
+    failures.push(`pot-diag:itLen=${integrityToken.length},ttl=${estimatedTtlSecs},thr=${mintRefreshThreshold},fb=${websafeFallbackToken?.length ?? null},snapLen=${botguardResponse?.length ?? null}`);
 
     const minter = await WebPoMinter.create(
       { integrityToken, estimatedTtlSecs, mintRefreshThreshold, websafeFallbackToken },
       webPoSignalOutput as any,
     );
     const poToken = await minter.mintAsWebsafeString(videoId);
+    failures.push(`pot-diag:poLen=${poToken.length}`);
 
     const ytBase: any = await Innertube.create({ client_type: 'WEB' as any });
     const visitorData = ytBase.session.context.client.visitorData;
+    failures.push(`pot-diag:vdLen=${visitorData?.length ?? null}`);
 
     const yt: any = await Innertube.create({
       client_type: 'VISIONOS' as any,
