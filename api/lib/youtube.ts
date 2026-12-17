@@ -8,7 +8,6 @@
  * the local Express server in server.ts, so both behave identically.
  */
 import { Readable } from 'stream';
-import ytSearch from 'yt-search';
 import { Innertube } from 'youtubei.js';
 
 export interface ApiTrack {
@@ -71,7 +70,12 @@ function toTrack(videoId: string, title: string, artist: string, duration: numbe
 }
 
 export async function searchYouTube(query: string, limit: number): Promise<ApiTrack[]> {
-  const results: any = await (ytSearch as any)({ query, page: 1 });
+  // Dynamic import: keep yt-search out of the stream/download
+  // function bundle (probe function that worked imported only
+  // youtubei.js; static yt-search import is a suspect in
+  // LOGIN_REQUIRED despite valid PO token, 2026-12-17).
+  const ytSearch: any = (await import('yt-search')).default;
+  const results: any = await ytSearch({ query, page: 1 });
   return (results?.videos || [])
     .filter((v: any) => v.videoId && (v.duration?.seconds || 0) > 0)
     .slice(0, limit)
