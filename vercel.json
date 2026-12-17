@@ -35,6 +35,10 @@
       "dest": "/api/lyrics.ts"
     },
     {
+      "src": "/api/pot-probe",
+      "dest": "/api/pot-probe.ts"
+    },
+    {
       "src": "/assets/(.*)",
       "headers": {
         "cache-control": "s-maxage=31536000, immutable"
