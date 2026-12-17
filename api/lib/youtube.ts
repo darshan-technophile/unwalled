@@ -276,7 +276,9 @@ async function createMinter(): Promise<CachedMinter> {
   }
 }
 
-async function mintPoToken(videoId: string): Promise<{ poToken: string; visitorData: string }> {
+async function mintPoToken(
+  videoId: string,
+): Promise<{ poToken: string; visitorData: string; applyGlobals: () => void; restoreGlobals: () => void }> {
   if (!minterPromise) {
     minterPromise = createMinter().catch((err) => {
       minterPromise = null;
@@ -294,7 +296,15 @@ async function mintPoToken(videoId: string): Promise<{ poToken: string; visitorD
   cached.applyGlobals();
   try {
     const poToken = await cached.minter.mintAsWebsafeString(videoId);
-    return { poToken, visitorData: cached.visitorData };
+    // Fresh visitor_data after minting, as in the successful probe.
+    const ytBase: any = await Innertube.create({ client_type: 'WEB' as any });
+    const visitorData = ytBase.session.context.client.visitorData || cached.visitorData;
+    return {
+      poToken,
+      visitorData,
+      applyGlobals: cached.applyGlobals,
+      restoreGlobals: cached.restoreGlobals,
+    };
   } finally {
     cached.restoreGlobals();
   }
@@ -391,17 +401,25 @@ export async function resolveYouTubeAudio(videoId: string): Promise<ResolvedAudi
   // First: VISIONOS with a minted PO token. This is the only path that
   // works from Vercel's datacenter IPs (probe-verified 2026-12-17).
   try {
-    const { poToken, visitorData } = await mintPoToken(videoId);
-    const yt: any = await Innertube.create({
-      client_type: 'VISIONOS' as any,
-      po_token: poToken,
-      visitor_data: visitorData,
-    });
-    const info: any = await yt.getBasicInfo(videoId);
-    const audio = await pickAudioFromInfo(yt, info, 'VISIONOS+pot', failures);
-    if (audio) {
-      resolvedCache.set(videoId, { audio, expiresAt: Date.now() + RESOLVED_TTL_MS });
-      return audio;
+    const { poToken, visitorData, applyGlobals, restoreGlobals } = await mintPoToken(videoId);
+    // Keep jsdom globals applied through the Innertube call, exactly as
+    // the successful probe did; restoring first gave LOGIN_REQUIRED
+    // live (2026-12-17).
+    applyGlobals();
+    try {
+      const yt: any = await Innertube.create({
+        client_type: 'VISIONOS' as any,
+        po_token: poToken,
+        visitor_data: visitorData,
+      });
+      const info: any = await yt.getBasicInfo(videoId);
+      const audio = await pickAudioFromInfo(yt, info, 'VISIONOS+pot', failures);
+      if (audio) {
+        resolvedCache.set(videoId, { audio, expiresAt: Date.now() + RESOLVED_TTL_MS });
+        return audio;
+      }
+    } finally {
+      restoreGlobals();
     }
   } catch (err: any) {
     failures.push(`VISIONOS+pot:${String(err?.message || err).slice(0, 80)}`);
