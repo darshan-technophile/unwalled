@@ -12,7 +12,6 @@ import {
   Check,
 } from 'lucide-react';
 import { useLibraryStore } from '../../store/useLibraryStore';
-import type { AudioSource } from '../../types/nuclear';
 import { toast } from 'sonner';
 
 export const SettingsView: React.FC = () => {
@@ -57,78 +56,40 @@ export const SettingsView: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-8 max-w-4xl">
-      {/* Header */}
-      <div className="border-b border-[#20242e] pb-4">
-        <h2 className="font-mono text-xl font-bold text-white uppercase tracking-wider flex items-center gap-2">
-          <Settings className="w-6 h-6 text-[#00f0ff]" />
-          <span>SETTINGS & PREFERENCES</span>
+    <div className="min-w-0 max-w-4xl flex-1 space-y-8 overflow-y-auto p-4 pb-6 text-ink sm:p-6 sm:pb-6">
+      <div className="hairline border-b pb-4">
+        <h2 className="flex items-center gap-2 font-display text-xl font-medium lowercase text-ink sm:text-2xl">
+          <Settings className="h-6 w-6 shrink-0 text-accent" />
+          settings
         </h2>
-        <p className="text-xs text-zinc-400 mt-1">
-          Configure streaming sources, audio engine fidelity, brutalist theme, and library backups.
+        <p className="mt-1 text-sm text-muted">
+          audio quality, appearance and library backups.
         </p>
       </div>
 
-      {/* 1. Stream Sources & Prioritization */}
-      <div className="space-y-4">
-        <h3 className="font-mono text-sm font-bold text-[#00f0ff] uppercase flex items-center gap-2">
-          <Radio className="w-4 h-4" />
-          <span>Stream Sources & Quality</span>
+      <div className="space-y-3">
+        <h3 className="flex items-center gap-2 font-display text-base font-medium lowercase text-ink">
+          <Radio className="h-4 w-4 text-accent" />
+          audio
         </h3>
 
-        <div className="cyber-panel p-5 space-y-4">
+        <div className="panel space-y-5 p-4 sm:p-5">
           <div>
-            <label className="text-xs font-mono font-bold text-white block mb-1">
-              DEFAULT SEARCH & STREAM PROVIDER
-            </label>
-            <p className="text-[11px] text-zinc-400 mb-2">
-              Select which source gets primary stream priority when initiating playback.
-            </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <label className="label">audio stream quality</label>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {[
-                { id: 'all', label: 'All Sources', color: '#00f0ff' },
-                { id: 'youtube', label: 'YouTube Music', color: '#ef4444' },
-                { id: 'soundcloud', label: 'SoundCloud', color: '#ff7700' },
-                { id: 'deezer', label: 'Deezer Hi-Fi', color: '#00b4d8' },
-              ].map((src) => (
-                <button
-                  key={src.id}
-                  onClick={() => updateSettings({ preferredSource: src.id as AudioSource | 'all' })}
-                  className={`p-3 text-xs font-mono border text-left transition-all flex items-center justify-between ${
-                    settings.preferredSource === src.id
-                      ? 'border-[#00f0ff] bg-[#1a1f2c] text-white shadow-[0_0_8px_rgba(0,240,255,0.2)]'
-                      : 'border-[#262a34] bg-[#12141a] text-zinc-400 hover:border-zinc-500'
-                  }`}
-                >
-                  <span className="font-semibold">{src.label}</span>
-                  {settings.preferredSource === src.id && (
-                    <Check className="w-3.5 h-3.5 text-[#00f0ff]" />
-                  )}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-[#1c1f26]">
-            <label className="text-xs font-mono font-bold text-white block mb-1">
-              AUDIO STREAM BITRATE PREFERENCE
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { id: 'high', label: 'High (320kbps Opus / MP3)' },
-                { id: 'medium', label: 'Balanced (256kbps)' },
-                { id: 'low', label: 'Bandwidth Saver (128kbps)' },
+                { id: 'high', label: 'high' },
+                { id: 'medium', label: 'balanced' },
+                { id: 'low', label: 'saver' },
               ].map((q) => (
                 <button
                   key={q.id}
                   onClick={() => updateSettings({ defaultQuality: q.id as any })}
-                  className={`p-2.5 text-xs font-mono border text-left transition-all ${
-                    settings.defaultQuality === q.id
-                      ? 'border-[#00f0ff] bg-[#1a1f2c] text-[#00f0ff] font-bold'
-                      : 'border-[#262a34] bg-[#12141a] text-zinc-400 hover:text-white'
-                  }`}
+                  data-active={settings.defaultQuality === q.id}
+                  className="pill min-h-11 w-full justify-between px-4 sm:min-h-10"
                 >
-                  {q.label}
+                  <span>{q.label}</span>
+                  {settings.defaultQuality === q.id && <Check className="h-4 w-4 shrink-0" />}
                 </button>
               ))}
             </div>
@@ -136,27 +97,24 @@ export const SettingsView: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. Theme & Visual Style */}
-      <div className="space-y-4">
-        <h3 className="font-heading text-sm font-extrabold uppercase flex items-center gap-2 text-[var(--accent-purple)]">
-          <Palette className="w-4 h-4" />
-          <span>Neo-Brutalist Theme & Color Mode</span>
+      <div className="space-y-3">
+        <h3 className="flex items-center gap-2 font-display text-base font-medium lowercase text-ink">
+          <Palette className="h-4 w-4 text-accent" />
+          appearance
         </h3>
 
-        <div className="neo-panel p-5 space-y-4">
+        <div className="panel space-y-5 p-4 sm:p-5">
           <div>
-            <label className="text-xs font-mono font-bold block mb-1">
-              COLOR MODE
-            </label>
-            <p className="text-[11px] opacity-70 mb-3">
-              Switch between Light Mode, Dark Mode, or auto-detect system preference.
+            <label className="label">colour mode</label>
+            <p className="mb-3 text-sm text-muted">
+              light, dark, or follow your system.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {[
-                { id: 'system', name: 'System Preference', desc: 'Auto-syncs with OS' },
-                { id: 'dark', name: 'Dark Mode', desc: 'oklch(0.22 0.03 5)' },
-                { id: 'light', name: 'Light Mode', desc: 'oklch(0.9163 0.0361 7.16)' },
+                { id: 'system', name: 'system', desc: 'follows your device' },
+                { id: 'dark', name: 'dark', desc: 'deep violet for night listening' },
+                { id: 'light', name: 'light', desc: 'soft lavender for daytime' },
               ].map((m) => (
                 <button
                   key={m.id}
@@ -164,83 +122,63 @@ export const SettingsView: React.FC = () => {
                     updateSettings({ theme: m.id as any });
                     toast.success(`Theme mode set to ${m.name}`);
                   }}
-                  className={`p-3 border-[var(--border-width)] rounded-[var(--radius-sm)] text-left transition-all flex flex-col justify-between ${
+                  className={`min-h-11 rounded-card p-3 text-left transition-colors sm:min-h-10 ${
                     settings.theme === m.id
-                      ? 'border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[var(--shadow-x)_var(--shadow-y)_0px_var(--border)] font-bold'
-                      : 'border-[var(--border)] bg-[var(--muted)] opacity-80 hover:opacity-100'
+                      ? 'bg-accent text-accent-ink'
+                      : 'bg-paper text-ink hover:bg-paper-3'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-bold font-heading">{m.name}</span>
-                    {settings.theme === m.id && (
-                      <Check className="w-3.5 h-3.5" />
-                    )}
-                  </div>
-                  <span className="text-[10px] font-mono opacity-80">{m.desc}</span>
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="font-display text-sm font-medium lowercase">{m.name}</span>
+                    {settings.theme === m.id && <Check className="h-4 w-4 shrink-0" />}
+                  </span>
+                  <span className="mt-1 block text-xs opacity-80">{m.desc}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="pt-3 border-t-[var(--border-width)] border-[var(--border)]">
-            <label className="text-xs font-mono font-bold block mb-1.5">
-              NEO-BRUTALIST ACCENT PALETTE (OKLCH TOKENS)
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-              {[
-                { name: 'Cyan', color: 'var(--accent-cyan)', hex: 'oklch(0.88 0.09 200)' },
-                { name: 'Green', color: 'var(--accent-green)', hex: 'oklch(0.88 0.13 145)' },
-                { name: 'Yellow', color: 'var(--accent-yellow)', hex: 'oklch(0.8882 0.15 95)' },
-                { name: 'Purple', color: 'var(--accent-purple)', hex: 'oklch(0.82 0.1 300)' },
-                { name: 'Blue', color: 'var(--accent-blue)', hex: 'oklch(0.84 0.083 250)' },
-                { name: 'Orange', color: 'var(--accent-orange)', hex: 'oklch(0.88 0.085 65)' },
-                { name: 'Red', color: 'var(--accent-red)', hex: 'oklch(0.7327 0.2428 18)' },
-              ].map((swatch) => (
-                <div
-                  key={swatch.name}
-                  className="p-2 border-[var(--border-width)] border-[var(--border)] rounded-[var(--radius-sm)] shadow-[1px_1px_0px_var(--border)] bg-[var(--muted)] text-center"
-                >
-                  <div
-                    className="w-full h-6 border border-[var(--border)] rounded-[var(--radius-sm)] mb-1"
-                    style={{ backgroundColor: swatch.color }}
-                  />
-                  <div className="text-[10px] font-bold font-mono">{swatch.name}</div>
-                  <div className="text-[8px] font-mono opacity-60 truncate">{swatch.hex}</div>
-                </div>
-              ))}
+          <div className="hairline border-t pt-5">
+            <label className="label">accent</label>
+            <div className="flex items-center gap-3">
+              <span
+                className="h-10 w-10 shrink-0 rounded-pill"
+                style={{ backgroundColor: 'var(--color-accent)' }}
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="font-display text-sm font-medium lowercase text-ink">ultraviolet</p>
+                <p className="text-xs text-muted">one violet accent across the whole app.</p>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* 3. Library Backup & Persistence */}
-      <div className="space-y-4">
-        <h3 className="font-mono text-sm font-bold text-[#ffb703] uppercase flex items-center gap-2">
-          <HardDrive className="w-4 h-4" />
-          <span>Library Storage & Backup</span>
+      <div className="space-y-3">
+        <h3 className="flex items-center gap-2 font-display text-base font-medium lowercase text-ink">
+          <HardDrive className="h-4 w-4 text-accent" />
+          library storage &amp; backup
         </h3>
 
-        <div className="cyber-panel p-5 space-y-4">
-          <p className="text-xs text-zinc-400">
-            Your favorites, custom playlists, offline downloads, and audio FX preferences are
-            persisted locally using Zustand and LocalStorage / IndexedDB.
+        <div className="panel space-y-4 p-4 sm:p-5">
+          <p className="text-sm text-muted">
+            favorites, playlists, downloads and preferences are saved on this device.
+            export a backup before switching browsers.
           </p>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              onClick={handleExport}
-              className="cyber-button px-4 py-2 text-xs font-mono text-zinc-200 hover:text-[#00f0ff] flex items-center gap-2"
-            >
-              <DownloadCloud className="w-4 h-4" />
-              <span>EXPORT BACKUP (JSON)</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={handleExport} className="btn min-h-11 hover:bg-paper-3 sm:min-h-10">
+              <DownloadCloud className="h-4 w-4" />
+              export backup (json)
             </button>
 
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="cyber-button px-4 py-2 text-xs font-mono text-zinc-200 hover:text-[#9d4edd] flex items-center gap-2"
+              className="btn min-h-11 hover:bg-paper-3 sm:min-h-10"
             >
-              <UploadCloud className="w-4 h-4" />
-              <span>IMPORT BACKUP (JSON)</span>
+              <UploadCloud className="h-4 w-4" />
+              import backup (json)
             </button>
             <input
               ref={fileInputRef}
@@ -257,26 +195,23 @@ export const SettingsView: React.FC = () => {
                   toast.info('Playback history cleared');
                 }
               }}
-              className="cyber-button px-4 py-2 text-xs font-mono text-zinc-400 hover:text-red-400 flex items-center gap-2"
+              className="btn min-h-11 text-error hover:bg-paper-3 hover:text-error sm:min-h-10"
             >
-              <Trash2 className="w-4 h-4" />
-              <span>CLEAR HISTORY</span>
+              <Trash2 className="h-4 w-4" />
+              clear history
             </button>
           </div>
         </div>
       </div>
 
-      {/* 4. Deployment Info (Vercel) */}
-      <div className="cyber-panel p-5 space-y-2 border-l-4 border-l-[#00ff88]">
+      <div className="panel space-y-2 p-4 sm:p-5">
         <div className="flex items-center gap-2">
-          <Globe className="w-4 h-4 text-[#00ff88]" />
-          <h4 className="font-mono text-xs font-bold text-white uppercase">
-            VERCEL DEPLOYMENT & CUSTOM DOMAIN READY
-          </h4>
+          <Globe className="h-4 w-4 shrink-0 text-accent" />
+          <h4 className="font-display text-base font-medium lowercase text-ink">about unwalled</h4>
         </div>
-        <p className="text-xs text-zinc-400 leading-relaxed font-mono">
-          Configured with <code className="text-[#00f0ff]">vercel.json</code> routing, edge API
-          proxies for YouTube, SoundCloud, and Deezer, plus full custom domain support.
+        <p className="text-sm leading-relaxed text-muted">
+          music without paywalls, streaming from youtube with a working equalizer, synced lyrics and real downloads.
+          your library stays on this device.
         </p>
       </div>
     </div>

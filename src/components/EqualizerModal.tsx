@@ -13,8 +13,8 @@ export const EqualizerModal: React.FC = () => {
 
   if (!isEqualizerOpen) return null;
 
-  const bandLabels = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '14 kHz'];
-  const bandRoles = ['Sub-Bass', 'Bass', 'Midrange', 'Upper Mid', 'Treble'];
+  const bandLabels = ['60 hz', '230 hz', '910 hz', '3.6 khz', '14 khz'];
+  const bandRoles = ['sub-bass', 'bass', 'midrange', 'upper mid', 'treble'];
 
   const handleBandChange = (index: 0 | 1 | 2 | 3 | 4, val: number) => {
     setEqBand(index, val);
@@ -31,103 +31,87 @@ export const EqualizerModal: React.FC = () => {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
-      role="dialog"
-      aria-label="Equalizer"
-    >
-      <div className="bg-[#12141a] border border-[#2b303d] w-full max-w-xl p-6 shadow-[0_0_30px_rgba(0,0,0,0.9)]">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#20242e] pb-3 mb-6">
-          <div className="flex items-center gap-2">
-            <Sliders className="w-5 h-5 text-[#00f0ff]" />
-            <h3 className="font-mono text-base font-bold text-white uppercase tracking-wider">
-              HARDWARE 5-BAND EQUALIZER
-            </h3>
-          </div>
-          <button
-            onClick={toggleEqualizerOpen}
-            className="p-1 hover:text-[#00f0ff] text-zinc-400"
-            aria-label="Close Equalizer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Presets Row */}
-        <div className="mb-6">
-          <label className="text-[10px] font-mono uppercase text-zinc-400 font-bold block mb-2">
-            AUDIO PROFILES / PRESETS:
-          </label>
-          <div className="flex flex-wrap gap-1.5">
-            {Object.keys(EQ_PRESETS).map((preset) => (
-              <button
-                key={preset}
-                onClick={() => handlePresetChange(preset)}
-                className={`px-3 py-1 text-xs font-mono border transition-all ${
-                  eqPreset === preset
-                    ? 'bg-[#00f0ff] text-black font-bold border-[#00f0ff] shadow-[0_0_8px_rgba(0,240,255,0.4)]'
-                    : 'bg-[#181b22] text-zinc-300 border-[#2b303d] hover:border-zinc-500'
-                }`}
-              >
-                {preset}
-              </button>
-            ))}
-            {eqPreset === 'Custom' && (
-              <span className="px-3 py-1 text-xs font-mono bg-[#9d4edd] text-white font-bold border border-[#9d4edd]">
-                Custom Profile
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Sliders Grid */}
-        <div className="grid grid-cols-5 gap-3 bg-[#0d0e12] p-5 border border-[#20242e] mb-6">
-          {eqBands.map((gain, i) => (
-            <div key={i} className="flex flex-col items-center">
-              <span className="text-[11px] font-mono text-[#00f0ff] font-bold mb-2">
-                {gain > 0 ? `+${gain}` : gain} dB
-              </span>
-
-              {/* Vertical Slider Wrapper */}
-              <div className="h-44 flex items-center justify-center my-1 relative">
-                <input
-                  type="range"
-                  min="-12"
-                  max="12"
-                  step="1"
-                  value={gain}
-                  onChange={(e) =>
-                    handleBandChange(i as 0 | 1 | 2 | 3 | 4, parseInt(e.target.value, 10))
-                  }
-                  className="accent-[#00f0ff] h-36 -rotate-90 cursor-pointer"
-                  style={{ width: '130px' }}
-                  aria-label={`${bandLabels[i]} gain slider`}
-                />
-              </div>
-
-              <span className="text-xs font-mono font-bold text-white mt-2">
-                {bandLabels[i]}
-              </span>
-              <span className="text-[9px] font-mono text-zinc-500">{bandRoles[i]}</span>
+    <div className="scrim" role="dialog" aria-label="equalizer">
+      <div className="sheet max-w-xl">
+        <div className="safe-bottom overflow-y-auto p-5 sm:p-6">
+          {/* header */}
+          <div className="mb-5 flex items-center justify-between gap-3 border-b hairline pb-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <Sliders className="h-5 w-5 shrink-0 text-accent" />
+              <h3 className="font-display text-lg font-medium text-ink">equalizer</h3>
             </div>
-          ))}
-        </div>
-
-        {/* Footer info & Reset */}
-        <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 bg-[#00ff88]"></span>
-            <span>BIQUAD FILTER ENGINE: ACTIVE</span>
+            <button
+              onClick={toggleEqualizerOpen}
+              className="icon-btn shrink-0"
+              aria-label="close equalizer"
+            >
+              <X className="h-5 w-5" />
+            </button>
           </div>
 
-          <button
-            onClick={() => handlePresetChange('Flat')}
-            className="flex items-center gap-1 hover:text-[#00f0ff] text-zinc-400 transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>RESET TO FLAT</span>
-          </button>
+          {/* presets */}
+          <div className="mb-5">
+            <span className="label">presets</span>
+            <div className="flex flex-wrap gap-1.5">
+              {Object.keys(EQ_PRESETS).map((preset) => (
+                <button
+                  key={preset}
+                  onClick={() => handlePresetChange(preset)}
+                  className="pill"
+                  data-active={eqPreset === preset}
+                >
+                  {preset}
+                </button>
+              ))}
+              {eqPreset === 'Custom' && <span className="chip">custom</span>}
+            </div>
+          </div>
+
+          {/* sliders */}
+          <div className="panel mb-5 grid grid-cols-5 gap-2 overflow-hidden p-4 sm:gap-3 sm:p-5">
+            {eqBands.map((gain, i) => (
+              <div key={i} className="flex min-w-0 flex-col items-center">
+                <span className="mb-2 font-display text-xs font-medium text-accent">
+                  {gain > 0 ? `+${gain}` : gain} db
+                </span>
+
+                {/* vertical slider */}
+                <div className="relative my-1 flex h-44 items-center justify-center">
+                  <input
+                    type="range"
+                    min="-12"
+                    max="12"
+                    step="1"
+                    value={gain}
+                    onChange={(e) =>
+                      handleBandChange(i as 0 | 1 | 2 | 3 | 4, parseInt(e.target.value, 10))
+                    }
+                    className="h-36 -rotate-90 cursor-pointer"
+                    style={{ width: '130px' }}
+                    aria-label={`${bandLabels[i]} gain slider`}
+                  />
+                </div>
+
+                <span className="mt-2 text-center font-display text-xs font-medium text-ink">
+                  {bandLabels[i]}
+                </span>
+                <span className="text-center text-xs text-muted">{bandRoles[i]}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* footer */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 shrink-0 rounded-pill bg-accent"></span>
+              <span className="text-xs text-muted">biquad filter engine active</span>
+            </div>
+
+            <button onClick={() => handlePresetChange('Flat')} className="btn btn-quiet">
+              <RotateCcw className="h-4 w-4" />
+              <span>reset to flat</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

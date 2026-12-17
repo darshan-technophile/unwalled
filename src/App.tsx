@@ -8,9 +8,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 
 import type { ActiveView } from './components/Sidebar';
-import type { AudioSource, Track } from './types/nuclear';
+import type { Track } from './types/nuclear';
 
 import { Sidebar } from './components/Sidebar';
+import { MobileTabBar } from './components/MobileTabBar';
 import { TopHeader } from './components/TopHeader';
 import { PlayerBar } from './components/PlayerBar';
 import { QueueDrawer } from './components/QueueDrawer';
@@ -41,9 +42,7 @@ const queryClient = new QueryClient({
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
-  const [currentSource, setCurrentSource] = useState<AudioSource | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('Cyberpunk Synthwave');
-  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
   // Playlist Modal State
   const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
@@ -51,12 +50,10 @@ export default function App() {
 
   const theme = useLibraryStore((s) => s.settings.theme);
 
-  const handleSearch = (query: string, source: AudioSource | 'all') => {
+  const handleSearch = (query: string) => {
     setSearchQuery(query);
-    setCurrentSource(source);
     setActiveView('search');
     setSelectedPlaylistId(null);
-    setIsMobileSidebarOpen(false);
   };
 
   const handleOpenPlaylistModal = (track?: Track) => {
@@ -90,49 +87,34 @@ export default function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="flex flex-col h-screen w-screen overflow-hidden bg-[var(--background)] text-[var(--foreground)] font-sans">
+      <div className="flex flex-col h-dvh w-full overflow-hidden bg-paper text-ink font-body">
         {/* Top Header */}
-        <TopHeader
-          onSearch={handleSearch}
-          currentSource={currentSource}
-          setCurrentSource={setCurrentSource}
-          activeView={activeView}
-          setActiveView={setActiveView}
-          onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
-        />
+        <TopHeader onSearch={handleSearch} setActiveView={setActiveView} />
 
         {/* Center Content Body */}
         <div className="flex flex-1 min-h-0 relative">
           {/* Left Sidebar */}
           <Sidebar
             activeView={activeView}
-            setActiveView={(view) => {
-              setActiveView(view);
-              setIsMobileSidebarOpen(false);
-            }}
+            setActiveView={setActiveView}
             selectedPlaylistId={selectedPlaylistId}
             setSelectedPlaylistId={setSelectedPlaylistId}
-            onOpenCreatePlaylist={() => {
-              handleOpenPlaylistModal();
-              setIsMobileSidebarOpen(false);
-            }}
-            isMobileOpen={isMobileSidebarOpen}
-            onCloseMobile={() => setIsMobileSidebarOpen(false)}
+            onOpenCreatePlaylist={() => handleOpenPlaylistModal()}
           />
 
           {/* Main View Container */}
-          <main className="flex-1 flex flex-col min-w-0 bg-[var(--background)] relative overflow-hidden" role="main">
+          <main className="flex-1 flex flex-col min-w-0 bg-paper relative overflow-hidden" role="main">
             {activeView === 'dashboard' && (
               <DashboardView
-                onSearchGenre={(genre, src) => handleSearch(genre, src || 'all')}
+                onSearchGenre={(genre) => handleSearch(genre)}
                 onOpenPlaylistModal={handleOpenPlaylistModal}
               />
             )}
 
             {activeView === 'search' && (
               <SearchView
+                key={searchQuery}
                 initialQuery={searchQuery}
-                initialSource={currentSource}
                 onOpenPlaylistModal={handleOpenPlaylistModal}
               />
             )}
@@ -173,6 +155,15 @@ export default function App() {
         {/* Bottom Persistent Audio Player Dock */}
         <PlayerBar />
 
+        {/* Mobile bottom tab bar, under the player */}
+        <MobileTabBar
+          activeView={activeView}
+          setActiveView={(view) => {
+            setActiveView(view);
+            if (view !== 'playlist-detail') setSelectedPlaylistId(null);
+          }}
+        />
+
         {/* Overlays and Modals */}
         <Visualizer />
         <EqualizerModal />
@@ -186,17 +177,16 @@ export default function App() {
           trackToAdd={trackForPlaylist}
         />
 
-        {/* Neo-brutalist Sonner Toasts */}
         <Toaster
-          position="bottom-left"
+          position="bottom-center"
           toastOptions={{
             style: {
-              background: 'var(--muted)',
-              border: 'var(--border-width) solid var(--border)',
-              color: 'var(--foreground)',
-              fontFamily: 'var(--font-family)',
-              borderRadius: 'var(--radius-sm)',
-              boxShadow: 'var(--shadow-x) var(--shadow-y) 0px var(--border)',
+              background: 'var(--color-paper-2)',
+              border: '1px solid var(--color-rule)',
+              color: 'var(--color-ink)',
+              fontFamily: 'var(--font-body)',
+              borderRadius: 'var(--radius-card)',
+              boxShadow: 'var(--shadow-card)',
             },
           }}
         />

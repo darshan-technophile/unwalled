@@ -11,12 +11,12 @@ interface PlaylistModalProps {
 }
 
 const COLOR_OPTIONS = [
-  '#00f0ff', // Cyber Cyan
-  '#9d4edd', // Neon Purple
-  '#00ff88', // Matrix Green
-  '#ffb703', // Neon Gold
-  '#ff2a85', // Synthwave Pink
-  '#ff7700', // Unwalled Orange
+  'var(--color-accent)',
+  'var(--color-accent-deep)',
+  'var(--color-accent-soft)',
+  'var(--color-ink-2)',
+  'var(--color-rule-2)',
+  'var(--color-muted)',
 ];
 
 export const PlaylistModal: React.FC<PlaylistModalProps> = ({
@@ -42,9 +42,9 @@ export const PlaylistModal: React.FC<PlaylistModalProps> = ({
     const created = createPlaylist(name.trim(), desc.trim(), color);
     if (trackToAdd) {
       addTrackToPlaylist(created.id, trackToAdd);
-      toast.success(`Created "${created.name}" and added "${trackToAdd.title}"`);
+      toast.success(`created "${created.name}" and added "${trackToAdd.title}"`);
     } else {
-      toast.success(`Created playlist "${created.name}"`);
+      toast.success(`created playlist "${created.name}"`);
     }
 
     setName('');
@@ -55,157 +55,147 @@ export const PlaylistModal: React.FC<PlaylistModalProps> = ({
   const handleSelectPlaylist = (playlistId: string, plName: string) => {
     if (!trackToAdd) return;
     addTrackToPlaylist(playlistId, trackToAdd);
-    toast.success(`Added "${trackToAdd.title}" to "${plName}"`);
+    toast.success(`added "${trackToAdd.title}" to "${plName}"`);
     onClose();
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
-      role="dialog"
-      aria-label="Playlist Options"
-    >
-      <div className="bg-[#12141a] border border-[#2b303d] w-full max-w-md p-6 shadow-[0_0_30px_rgba(0,0,0,0.9)]">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#20242e] pb-3 mb-4">
-          <div className="flex items-center gap-2">
-            <ListMusic className="w-5 h-5 text-[#00f0ff]" />
-            <h3 className="font-mono text-sm font-bold text-white uppercase tracking-wider">
-              {trackToAdd ? 'ADD TO PLAYLIST' : 'CREATE NEW PLAYLIST'}
-            </h3>
-          </div>
-          <button onClick={onClose} className="p-1 hover:text-[#00f0ff] text-zinc-400">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Mode switch if trackToAdd */}
-        {trackToAdd && (
-          <div className="flex border border-[#262a34] bg-[#0c0d10] p-1 mb-4">
-            <button
-              onClick={() => setMode('select')}
-              className={`flex-1 py-1.5 text-xs font-mono uppercase transition-all ${
-                mode === 'select'
-                  ? 'bg-[#00f0ff] text-black font-bold'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Choose Existing
-            </button>
-            <button
-              onClick={() => setMode('create')}
-              className={`flex-1 py-1.5 text-xs font-mono uppercase transition-all ${
-                mode === 'create'
-                  ? 'bg-[#00f0ff] text-black font-bold'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Create New +
+    <div className="scrim" role="dialog" aria-label="playlist options">
+      <div className="sheet max-w-md">
+        <div className="safe-bottom overflow-y-auto p-5 sm:p-6">
+          {/* header */}
+          <div className="mb-4 flex items-center justify-between gap-3 border-b hairline pb-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <ListMusic className="h-5 w-5 shrink-0 text-accent" />
+              <h3 className="font-display text-lg font-medium text-ink">
+                {trackToAdd ? 'add to playlist' : 'new playlist'}
+              </h3>
+            </div>
+            <button onClick={onClose} className="icon-btn shrink-0" aria-label="close">
+              <X className="h-5 w-5" />
             </button>
           </div>
-        )}
 
-        {mode === 'select' && trackToAdd ? (
-          <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-            {playlists.length === 0 ? (
-              <p className="text-xs text-zinc-500 font-mono py-4 text-center">
-                No playlists found. Create one below!
-              </p>
-            ) : (
-              playlists.map((pl) => (
-                <button
-                  key={pl.id}
-                  onClick={() => handleSelectPlaylist(pl.id, pl.name)}
-                  className="w-full flex items-center justify-between p-2.5 bg-[#171a22] border border-[#262a34] hover:border-[#00f0ff] text-left transition-all group"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className="w-3 h-3 border border-black shrink-0"
-                      style={{ backgroundColor: pl.color || '#00f0ff' }}
-                    />
-                    <div>
-                      <div className="text-xs font-bold text-white group-hover:text-[#00f0ff]">
-                        {pl.name}
-                      </div>
-                      <div className="text-[10px] text-zinc-400 font-mono">
-                        {pl.tracks.length} tracks
-                      </div>
-                    </div>
-                  </div>
-                  <Plus className="w-4 h-4 text-zinc-500 group-hover:text-[#00f0ff]" />
-                </button>
-              ))
-            )}
-          </div>
-        ) : (
-          <form onSubmit={handleCreate} className="space-y-4">
-            <div>
-              <label className="text-[10px] font-mono uppercase text-zinc-400 font-bold block mb-1">
-                PLAYLIST NAME:
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Neon Horizon Synth"
-                required
-                className="w-full bg-[#181b22] text-zinc-100 text-xs font-mono px-3 py-2 border border-[#2b303d] focus:border-[#00f0ff] focus:outline-none"
-              />
+          {/* mode switch if trackToAdd */}
+          {trackToAdd && (
+            <div className="mb-4 flex gap-2">
+              <button
+                onClick={() => setMode('select')}
+                className="pill flex-1 justify-center"
+                data-active={mode === 'select'}
+              >
+                choose existing
+              </button>
+              <button
+                onClick={() => setMode('create')}
+                className="pill flex-1 justify-center"
+                data-active={mode === 'create'}
+              >
+                <Plus className="h-4 w-4" />
+                create new
+              </button>
             </div>
+          )}
 
-            <div>
-              <label className="text-[10px] font-mono uppercase text-zinc-400 font-bold block mb-1">
-                DESCRIPTION (OPTIONAL):
-              </label>
-              <input
-                type="text"
-                value={desc}
-                onChange={(e) => setDesc(e.target.value)}
-                placeholder="Description or genre tags..."
-                className="w-full bg-[#181b22] text-zinc-100 text-xs font-mono px-3 py-2 border border-[#2b303d] focus:border-[#00f0ff] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="text-[10px] font-mono uppercase text-zinc-400 font-bold block mb-1.5">
-                NEON COLOR ACCENT:
-              </label>
-              <div className="flex gap-2">
-                {COLOR_OPTIONS.map((c) => (
+          {mode === 'select' && trackToAdd ? (
+            <div className="max-h-60 space-y-1 overflow-y-auto pr-1">
+              {playlists.length === 0 ? (
+                <p className="py-4 text-center text-sm text-muted">
+                  no playlists yet. create one below.
+                </p>
+              ) : (
+                playlists.map((pl) => (
                   <button
-                    key={c}
-                    type="button"
-                    onClick={() => setColor(c)}
-                    className="w-7 h-7 border-2 transition-transform hover:scale-110 flex items-center justify-center"
-                    style={{
-                      backgroundColor: c,
-                      borderColor: color === c ? '#ffffff' : '#000000',
-                    }}
-                    aria-label={`Color option ${c}`}
+                    key={pl.id}
+                    onClick={() => handleSelectPlaylist(pl.id, pl.name)}
+                    className="track-row w-full text-left"
                   >
-                    {color === c && <Check className="w-4 h-4 text-black stroke-[3]" />}
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-pill"
+                      style={{ backgroundColor: pl.color || 'var(--color-accent)' }}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-ink">
+                        {pl.name}
+                      </span>
+                      <span className="meta block">{pl.tracks.length} tracks</span>
+                    </span>
+                    <Plus className="h-4 w-4 shrink-0 text-muted" />
                   </button>
-                ))}
+                ))
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleCreate} className="space-y-4">
+              <div>
+                <label className="label" htmlFor="playlist-name">
+                  playlist name
+                </label>
+                <input
+                  id="playlist-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. neon horizon"
+                  required
+                  className="field"
+                />
               </div>
-            </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-[#20242e]">
-              <button
-                type="button"
-                onClick={onClose}
-                className="cyber-button px-4 py-2 text-xs font-mono text-zinc-400 hover:text-white"
-              >
-                CANCEL
-              </button>
-              <button
-                type="submit"
-                className="cyber-button-accent px-5 py-2 text-xs font-mono uppercase font-bold"
-              >
-                CREATE PLAYLIST
-              </button>
-            </div>
-          </form>
-        )}
+              <div>
+                <label className="label" htmlFor="playlist-desc">
+                  description (optional)
+                </label>
+                <input
+                  id="playlist-desc"
+                  type="text"
+                  value={desc}
+                  onChange={(e) => setDesc(e.target.value)}
+                  placeholder="description or genre tags"
+                  className="field"
+                />
+              </div>
+
+              <div>
+                <span className="label">colour</span>
+                <div className="flex flex-wrap gap-2">
+                  {COLOR_OPTIONS.map((c, i) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setColor(c)}
+                      className={`flex h-9 w-9 items-center justify-center rounded-pill transition-transform hover:scale-105 ${
+                        color === c ? 'ring-2 ring-ink ring-offset-2 ring-offset-paper' : ''
+                      }`}
+                      style={{ backgroundColor: c }}
+                      aria-label={`colour option ${i + 1}`}
+                      aria-pressed={color === c}
+                    >
+                      {color === c && (
+                        <Check
+                          className={`h-4 w-4 ${
+                            c === 'var(--color-accent-soft)' || c === 'var(--color-rule-2)'
+                              ? 'text-ink'
+                              : 'text-accent-ink'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 border-t hairline pt-4">
+                <button type="button" onClick={onClose} className="btn btn-quiet">
+                  cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  create playlist
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

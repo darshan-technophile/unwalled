@@ -1,136 +1,177 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Music2, RefreshCw } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
+import { audioEngine } from '../services/audioEngine';
+
+interface SyncedLine {
+  time: number;
+  text: string;
+}
+
+function parseSynced(synced: string): SyncedLine[] {
+  const lines: SyncedLine[] = [];
+  for (const raw of synced.split('\n')) {
+    const match = raw.match(/\[(\d+):(\d\d(?:\.\d+)?)\](.*)/);
+    if (match) {
+      lines.push({ time: parseInt(match[1], 10) * 60 + parseFloat(match[2]), text: match[3].trim() });
+    }
+  }
+  return lines.sort((a, b) => a.time - b.time);
+}
 
 export const LyricsModal: React.FC = () => {
   const isLyricsOpen = usePlayerStore((s) => s.isLyricsOpen);
   const toggleLyricsOpen = usePlayerStore((s) => s.toggleLyricsOpen);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const currentTime = usePlayerStore((s) => s.currentTime);
+  const seek = usePlayerStore((s) => s.seek);
 
   const [lyricsText, setLyricsText] = useState<string>('');
-  const [syncedLines, setSyncedLines] = useState<{ time: number; text: string }[]>([]);
+  const [syncedLines, setSyncedLines] = useState<SyncedLine[]>([]);
   const [loading, setLoading] = useState(false);
+  const [notFound, setNotFound] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const lastScrolledIndex = useRef(-1);
+
+  const trackId = currentTrack?.id;
+  const trackTitle = currentTrack?.title;
+  const trackArtist = currentTrack?.artist;
+  const trackDuration = currentTrack?.duration;
 
   useEffect(() => {
-    if (!isLyricsOpen || !currentTrack) return;
-
-    let isMounted = true;
+    if (!isLyricsOpen || !trackId || !trackTitle) return;
+    let cancelled = false;
     setLoading(true);
+    setNotFound(false);
+    setFailed(false);
+    setSyncedLines([]);
+    setLyricsText('');
+    lastScrolledIndex.current = -1;
 
-    fetch(`/api/lyrics?title=${encodeURIComponent(currentTrack.title)}&artist=${encodeURIComponent(currentTrack.artist)}`)
-      .then((res) => res.json())
+    const params = new URLSearchParams({ title: trackTitle, artist: trackArtist || '' });
+    if (trackDuration) params.set('duration', String(Math.round(trackDuration)));
+
+    fetch(`/api/lyrics?${params.toString()}`)
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.detail || data?.error || `lyrics request failed (${res.status})`);
+        return data;
+      })
       .then((data) => {
-        if (!isMounted) return;
-        setLyricsText(data.plainLyrics || 'No lyrics available for this track.');
-
-        if (data.syncedLyrics) {
-          const lines: { time: number; text: string }[] = [];
-          const regex = /\[(\d\d):(\d\d(?:\.\d+)?)\](.*)/;
-          const rawLines = data.syncedLyrics.split('\n');
-
-          for (const raw of rawLines) {
-            const match = raw.match(regex);
-            if (match) {
-              const minutes = parseInt(match[1], 10);
-              const seconds = parseFloat(match[2]);
-              const time = minutes * 60 + seconds;
-              lines.push({ time, text: match[3].trim() });
-            }
-          }
-          setSyncedLines(lines);
-        } else {
-          setSyncedLines([]);
-        }
+        if (cancelled) return;
+        const synced = data.syncedLyrics ? parseSynced(data.syncedLyrics) : [];
+        setSyncedLines(synced);
+        setLyricsText(data.plainLyrics || '');
+        setNotFound(synced.length === 0 && !data.plainLyrics);
       })
       .catch(() => {
-        if (!isMounted) return;
-        setLyricsText('Unable to retrieve lyrics at this moment.');
+        if (!cancelled) setFailed(true);
       })
       .finally(() => {
-        if (isMounted) setLoading(false);
+        if (!cancelled) setLoading(false);
       });
 
     return () => {
-      isMounted = false;
+      cancelled = true;
     };
-  }, [isLyricsOpen, currentTrack]);
+  }, [isLyricsOpen, trackId, trackTitle, trackArtist, trackDuration, retryNonce]);
+
+  const currentIndex = syncedLines.reduce(
+    (acc, line, idx) => (currentTime >= line.time ? idx : acc),
+    -1,
+  );
+
+  useEffect(() => {
+    if (!isLyricsOpen || currentIndex < 0 || currentIndex === lastScrolledIndex.current) return;
+    lastScrolledIndex.current = currentIndex;
+    lineRefs.current[currentIndex]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [currentIndex, isLyricsOpen]);
 
   if (!isLyricsOpen) return null;
 
+  const handleLineClick = (line: SyncedLine) => {
+    seek(line.time);
+    audioEngine.seek(line.time);
+  };
+
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150"
-      role="dialog"
-      aria-label="Lyrics"
-    >
-      <div className="bg-[#101217] border border-[#2b303d] w-full max-w-2xl h-[560px] flex flex-col p-6 shadow-[0_0_40px_rgba(0,0,0,0.9)]">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#20242e] pb-4 shrink-0">
-          <div className="flex items-center gap-3">
-            <Music2 className="w-5 h-5 text-[#ffb703]" />
-            <div>
-              <h3 className="font-mono text-base font-bold text-white uppercase tracking-wider">
-                LYRICS STREAM
-              </h3>
-              {currentTrack && (
-                <p className="text-xs text-[#00f0ff] font-mono truncate">
-                  {currentTrack.title} — {currentTrack.artist}
-                </p>
-              )}
+    <div className="scrim" role="dialog" aria-label="lyrics">
+      <div className="sheet max-w-2xl sm:h-[560px]">
+        <div className="safe-bottom flex min-h-0 flex-1 flex-col p-5 sm:p-6">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b hairline pb-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <Music2 className="h-5 w-5 shrink-0 text-accent" />
+              <div className="min-w-0">
+                <h3 className="font-display text-lg font-medium text-ink">lyrics</h3>
+                {currentTrack && (
+                  <p className="truncate text-sm text-muted">
+                    {currentTrack.title} · {currentTrack.artist}
+                  </p>
+                )}
+              </div>
             </div>
+            <button onClick={toggleLyricsOpen} className="icon-btn shrink-0" aria-label="close lyrics">
+              <X className="h-5 w-5" />
+            </button>
           </div>
 
-          <button
-            onClick={toggleLyricsOpen}
-            className="p-1 hover:text-[#00f0ff] text-zinc-400"
-            aria-label="Close Lyrics"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+          <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-6 text-center select-text sm:px-4">
+            {loading ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-muted" role="status">
+                <RefreshCw className="h-5 w-5 animate-spin text-accent" />
+                <span className="text-sm">retrieving lyrics</span>
+              </div>
+            ) : !currentTrack ? (
+              <div className="flex h-full items-center justify-center text-sm text-muted">
+                play a track first, then its lyrics land here.
+              </div>
+            ) : failed ? (
+              <div className="flex h-full flex-col items-center justify-center gap-3">
+                <p className="text-sm text-muted">lyrics could not be retrieved just now.</p>
+                <button className="btn h-11" onClick={() => setRetryNonce((n) => n + 1)}>
+                  try again
+                </button>
+              </div>
+            ) : notFound ? (
+              <div className="flex h-full items-center justify-center px-4 text-sm text-muted">
+                no lyrics found for this track on lrclib.
+              </div>
+            ) : syncedLines.length > 0 ? (
+              <div className="space-y-1">
+                {syncedLines.map((line, idx) => (
+                  <button
+                    key={`${line.time}-${idx}`}
+                    ref={(el) => {
+                      lineRefs.current[idx] = el;
+                    }}
+                    onClick={() => handleLineClick(line)}
+                    aria-current={idx === currentIndex ? 'true' : undefined}
+                    title="jump to this line"
+                    className={`block w-full rounded-card px-3 py-1.5 text-base transition-colors duration-200 ${
+                      idx === currentIndex ? 'font-medium text-accent' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {line.text || <Music2 className="mx-auto h-4 w-4" aria-hidden="true" />}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="mx-auto max-w-lg text-sm leading-relaxed whitespace-pre-line text-ink-2">
+                {lyricsText}
+              </div>
+            )}
+          </div>
 
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto py-6 px-4 space-y-4 text-center font-mono select-text">
-          {loading ? (
-            <div className="flex flex-col items-center justify-center h-full text-zinc-400 gap-2">
-              <RefreshCw className="w-5 h-5 animate-spin text-[#00f0ff]" />
-              <span className="text-xs">RETRIEVING LYRICS FROM SYNTH ARCHIVE...</span>
-            </div>
-          ) : !currentTrack ? (
-            <div className="flex items-center justify-center h-full text-zinc-500 text-xs">
-              NO ACTIVE AUDIO TRACK
-            </div>
-          ) : syncedLines.length > 0 ? (
-            syncedLines.map((line, idx) => {
-              const nextLine = syncedLines[idx + 1];
-              const isCurrent =
-                currentTime >= line.time && (!nextLine || currentTime < nextLine.time);
-
-              return (
-                <p
-                  key={idx}
-                  className={`text-base transition-all duration-200 ${
-                    isCurrent
-                      ? 'text-[#00f0ff] font-bold scale-105 glow-cyan'
-                      : 'text-zinc-500 hover:text-zinc-300'
-                  }`}
-                >
-                  {line.text || '♪'}
-                </p>
-              );
-            })
-          ) : (
-            <div className="whitespace-pre-line text-sm text-zinc-300 leading-relaxed max-w-lg mx-auto">
-              {lyricsText}
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="border-t border-[#20242e] pt-3 flex items-center justify-between text-[10px] font-mono text-zinc-500 shrink-0">
-          <span>SOURCE: LRCLIB / NUCLEAR LYRICS ENGINE</span>
-          <span>SYNCHRONIZED REALTIME RENDERING</span>
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t hairline pt-3">
+            <span className="meta">source: lrclib</span>
+            <span className="meta hidden sm:inline">
+              {syncedLines.length > 0 ? 'tap a line to jump there' : 'plain lyrics'}
+            </span>
+          </div>
         </div>
       </div>
     </div>

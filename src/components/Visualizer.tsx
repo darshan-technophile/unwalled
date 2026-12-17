@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Sparkles, Activity, Layers } from 'lucide-react';
+import { X, Activity } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { audioEngine } from '../services/audioEngine';
 
@@ -31,10 +31,23 @@ export const Visualizer: React.FC = () => {
       const freqData = audioEngine.getVisualizerData();
       const length = freqData.length;
 
-      ctx.fillStyle = 'rgba(11, 12, 16, 0.4)';
-      ctx.fillRect(0, 0, width, height);
+      const styles = getComputedStyle(document.documentElement);
+      const accent = styles.getPropertyValue('--color-accent').trim() || 'var(--color-accent)';
+      const accentDeep =
+        styles.getPropertyValue('--color-accent-deep').trim() || 'var(--color-accent-deep)';
+      const accentSoft =
+        styles.getPropertyValue('--color-accent-soft').trim() || 'var(--color-accent-soft)';
+      const paper = styles.getPropertyValue('--color-paper').trim() || 'var(--color-paper)';
+      const rule = styles.getPropertyValue('--color-rule').trim() || 'var(--color-rule)';
+      const ink = styles.getPropertyValue('--color-ink').trim() || 'var(--color-ink)';
 
-      ctx.strokeStyle = 'rgba(32, 36, 46, 0.4)';
+      ctx.globalAlpha = 0.4;
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 0, width, height);
+      ctx.globalAlpha = 1;
+
+      ctx.globalAlpha = 0.5;
+      ctx.strokeStyle = rule;
       ctx.lineWidth = 1;
       const gridSize = 40;
       for (let x = 0; x < width; x += gridSize) {
@@ -49,40 +62,39 @@ export const Visualizer: React.FC = () => {
         ctx.lineTo(width, y);
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
 
       if (mode === 'bars') {
         const barWidth = (width / length) * 1.5;
         let x = 0;
 
         for (let i = 0; i < length; i++) {
-          const val = isPlaying ? freqData[i] || (Math.sin(Date.now() / 200 + i) * 30 + 50) : 10;
+          const val = isPlaying ? freqData[i] || 0 : 10;
           const barHeight = (val / 255) * (height * 0.7);
 
           const grad = ctx.createLinearGradient(0, height, 0, height - barHeight);
-          grad.addColorStop(0, '#00f0ff');
-          grad.addColorStop(0.7, '#9d4edd');
-          grad.addColorStop(1, '#ff2a85');
+          grad.addColorStop(0, accentDeep);
+          grad.addColorStop(0.7, accent);
+          grad.addColorStop(1, accentSoft);
 
           ctx.fillStyle = grad;
           ctx.fillRect(x, height - barHeight, barWidth - 2, barHeight);
 
-          ctx.fillStyle = '#ffffff';
+          ctx.fillStyle = ink;
           ctx.fillRect(x, height - barHeight - 3, barWidth - 2, 2);
 
           x += barWidth;
         }
       } else if (mode === 'wave') {
         ctx.lineWidth = 3;
-        ctx.strokeStyle = '#00f0ff';
-        ctx.shadowBlur = 12;
-        ctx.shadowColor = '#00f0ff';
+        ctx.strokeStyle = accent;
 
         ctx.beginPath();
         const sliceWidth = width / length;
         let x = 0;
 
         for (let i = 0; i < length; i++) {
-          const v = (isPlaying ? freqData[i] || 128 : 128) / 128.0;
+          const v = (isPlaying ? freqData[i] ?? 128 : 128) / 128.0;
           const y = (v * height) / 2;
 
           if (i === 0) {
@@ -95,19 +107,18 @@ export const Visualizer: React.FC = () => {
 
         ctx.lineTo(width, height / 2);
         ctx.stroke();
-        ctx.shadowBlur = 0;
       } else if (mode === 'mirror') {
         const centerX = width / 2;
         const barWidth = (centerX / length) * 1.2;
 
         for (let i = 0; i < length; i++) {
-          const val = isPlaying ? freqData[i] || 40 : 10;
+          const val = isPlaying ? freqData[i] || 0 : 10;
           const barHeight = (val / 255) * (height * 0.45);
 
           const grad = ctx.createLinearGradient(0, height / 2 - barHeight, 0, height / 2 + barHeight);
-          grad.addColorStop(0, '#ff2a85');
-          grad.addColorStop(0.5, '#00f0ff');
-          grad.addColorStop(1, '#ff2a85');
+          grad.addColorStop(0, accentSoft);
+          grad.addColorStop(0.5, accent);
+          grad.addColorStop(1, accentSoft);
 
           ctx.fillStyle = grad;
 
@@ -127,82 +138,75 @@ export const Visualizer: React.FC = () => {
   if (!isVisualizerOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-[#0b0c10]/95 backdrop-blur-md flex flex-col p-6 animate-in fade-in duration-200"
-      role="dialog"
-      aria-label="Visualizer"
-    >
-      <div className="flex items-center justify-between border-b border-[#20242e] pb-4">
-        <div className="flex items-center gap-3">
-          <Activity className="w-5 h-5 text-[#00f0ff]" />
-          <div>
-            <h2 className="font-mono text-base font-bold text-white tracking-wider">
-              VISUALIZER
-            </h2>
-            <p className="text-[10px] font-mono text-zinc-500">
-              FREQUENCY SPECTRUM
-            </p>
+    <div className="scrim" role="dialog" aria-label="visualizer">
+      <div className="sheet h-full max-w-5xl">
+        <div className="safe-bottom flex min-h-0 flex-1 flex-col p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b hairline pb-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <Activity className="h-5 w-5 shrink-0 text-accent" />
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-medium text-ink">visualizer</h2>
+                <p className="meta">frequency spectrum</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  onClick={() => setMode('bars')}
+                  className="pill"
+                  data-active={mode === 'bars'}
+                >
+                  bars
+                </button>
+                <button
+                  onClick={() => setMode('wave')}
+                  className="pill"
+                  data-active={mode === 'wave'}
+                >
+                  wave
+                </button>
+                <button
+                  onClick={() => setMode('mirror')}
+                  className="pill"
+                  data-active={mode === 'mirror'}
+                >
+                  mirror
+                </button>
+              </div>
+
+              <button
+                onClick={toggleVisualizerOpen}
+                className="icon-btn shrink-0"
+                aria-label="close visualizer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="panel relative my-4 flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+            <canvas ref={canvasRef} className="block h-full w-full" />
+
+            {currentTrack && (
+              <div className="panel-raised absolute right-4 bottom-4 left-4 max-w-md p-4 sm:right-auto">
+                <span className="chip chip-outline">{currentTrack.source === 'local' ? 'offline' : 'youtube'}</span>
+                <h3 className="mt-1.5 truncate font-display text-lg font-medium text-ink">
+                  {currentTrack.title}
+                </h3>
+                <p className="truncate text-sm text-muted">{currentTrack.artist}</p>
+                <p className="meta mt-1">
+                  {currentTrack.bitrate || 'youtube audio'}
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="meta">status: {isPlaying ? 'playing' : 'paused'}</span>
+            <span className="meta hidden sm:inline">audio context running</span>
           </div>
         </div>
-
-        <div className="flex items-center gap-2">
-          <div className="flex bg-[#12141a] p-1 border border-[#262a34]">
-            <button
-              onClick={() => setMode('bars')}
-              className={`px-3 py-1 text-xs font-mono uppercase transition-all ${
-                mode === 'bars' ? 'bg-[#00f0ff] text-black font-bold' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Spectrum Bars
-            </button>
-            <button
-              onClick={() => setMode('wave')}
-              className={`px-3 py-1 text-xs font-mono uppercase transition-all ${
-                mode === 'wave' ? 'bg-[#00f0ff] text-black font-bold' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Oscilloscope
-            </button>
-            <button
-              onClick={() => setMode('mirror')}
-              className={`px-3 py-1 text-xs font-mono uppercase transition-all ${
-                mode === 'mirror' ? 'bg-[#00f0ff] text-black font-bold' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Mirror
-            </button>
-          </div>
-
-          <button
-            onClick={toggleVisualizerOpen}
-            className="cyber-button p-2 text-zinc-400 hover:text-white"
-            aria-label="Close Visualizer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-      </div>
-
-      <div className="flex-1 relative my-4 border border-[#20242e] bg-[#090a0d] overflow-hidden flex items-center justify-center">
-        <canvas ref={canvasRef} className="w-full h-full block" />
-
-        {currentTrack && (
-          <div className="absolute bottom-6 left-6 bg-[#0e1014]/90 border border-[#00f0ff] p-4 max-w-md shadow-[0_0_20px_rgba(0,240,255,0.2)]">
-            <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 bg-[#00f0ff] text-black font-bold">
-              NOW PLAYING [{currentTrack.source.toUpperCase()}]
-            </span>
-            <h3 className="text-lg font-bold text-white mt-1 truncate">{currentTrack.title}</h3>
-            <p className="text-xs text-[#00f0ff] truncate">{currentTrack.artist}</p>
-            <p className="text-[10px] font-mono text-zinc-400 mt-1">
-              ALBUM: {currentTrack.album || 'Single'} | BITRATE: {currentTrack.bitrate || '320kbps'}
-            </p>
-          </div>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between text-xs font-mono text-zinc-500">
-        <div>STATUS: {isPlaying ? 'STREAMING ACTIVE' : 'PAUSED'}</div>
-        <div>AUDIO CONTEXT: RUNNING</div>
       </div>
     </div>
   );

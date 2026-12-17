@@ -27,8 +27,18 @@
       "dest": "/api/stream.ts"
     },
     {
+      "src": "/api/download",
+      "dest": "/api/download.ts"
+    },
+    {
+      "src": "/api/lyrics",
+      "dest": "/api/lyrics.ts"
+    },
+    {
       "src": "/assets/(.*)",
-      "headers": { "cache-control": "s-maxage=31536000, immutable" },
+      "headers": {
+        "cache-control": "s-maxage=31536000, immutable"
+      },
       "dest": "/assets/$1"
     },
     {

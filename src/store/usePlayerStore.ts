@@ -14,6 +14,7 @@ interface PlayerState {
   queue: QueueItem[];
   currentIndex: number;
   isBuffering: boolean;
+  playbackError: string | null;
   
   // UI Panels
   isQueueOpen: boolean;
@@ -45,6 +46,7 @@ interface PlayerState {
   setCurrentTime: (time: number) => void;
   setDuration: (duration: number) => void;
   setIsBuffering: (buffering: boolean) => void;
+  setPlaybackError: (error: string | null) => void;
   
   // Panels
   toggleQueueOpen: () => void;
@@ -61,7 +63,7 @@ export const EQ_PRESETS: Record<string, [number, number, number, number, number]
   'Electronic': [4, 2, 0, 3, 5],
   'Rock': [5, 3, -1, 3, 5],
   'Vocal': [-2, 1, 4, 3, 0],
-  'Unwalled Cyber': [5, 2, 0, 4, 6],
+  'unwalled': [5, 2, 0, 4, 6],
 };
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
@@ -76,6 +78,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   queue: [],
   currentIndex: -1,
   isBuffering: false,
+  playbackError: null,
 
   isQueueOpen: false,
   isLyricsOpen: false,
@@ -118,8 +121,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentIndex: nextIndex,
       isPlaying: true,
       currentTime: 0,
-      duration: track.duration && track.duration > 30 ? track.duration : 210,
+      duration: track.duration || 0,
       isBuffering: true,
+      playbackError: null,
     });
   },
 
@@ -181,6 +185,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         isPlaying: true,
         duration: queue[nextIdx].track.duration || 0,
         isBuffering: true,
+        playbackError: null,
       });
     } else {
       set({ isPlaying: false });
@@ -198,6 +203,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         isPlaying: true,
         duration: queue[prevIdx].track.duration || 0,
         isBuffering: true,
+        playbackError: null,
       });
     }
   },
@@ -271,10 +277,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setCurrentTime: (currentTime) => set({ currentTime }),
   setDuration: (duration) => {
-    if (isNaN(duration) || !isFinite(duration) || duration <= 30) return;
+    if (isNaN(duration) || !isFinite(duration) || duration <= 0) return;
     set({ duration });
   },
   setIsBuffering: (isBuffering) => set({ isBuffering }),
+  setPlaybackError: (playbackError) => set({ playbackError }),
 
   toggleQueueOpen: () => set((s) => ({ isQueueOpen: !s.isQueueOpen })),
   toggleLyricsOpen: () => set((s) => ({ isLyricsOpen: !s.isLyricsOpen })),

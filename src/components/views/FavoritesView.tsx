@@ -35,63 +35,65 @@ export const FavoritesView: React.FC<FavoritesViewProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#20242e] pb-4">
-        <div>
-          <h2 className="font-mono text-xl font-bold text-white uppercase tracking-wider flex items-center gap-2">
-            <Heart className="w-6 h-6 fill-[#ffb703] text-[#ffb703]" />
-            <span>FAVORITE TRACKS</span>
+    <div className="min-w-0 flex-1 space-y-6 overflow-y-auto p-4 pb-6 text-ink sm:p-6 sm:pb-6">
+      <div className="hairline flex flex-wrap items-center justify-between gap-4 border-b pb-4">
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-2 font-display text-xl font-medium lowercase text-ink sm:text-2xl">
+            <Heart className="h-6 w-6 shrink-0 fill-current text-accent" />
+            favorite tracks
           </h2>
-          <p className="text-xs text-zinc-400 mt-1">
-            {favorites.length} saved tracks • {formatDuration(totalSeconds)} total duration
+          <p className="mt-1 text-sm text-muted">
+            {favorites.length} saved tracks ·{' '}
+            <span className="time">{formatDuration(totalSeconds)}</span> total
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handlePlayAll}
             disabled={favorites.length === 0}
-            className="cyber-button-accent px-4 py-2 text-xs font-mono uppercase flex items-center gap-2 disabled:opacity-50"
+            className="btn btn-primary min-h-11 sm:min-h-10"
           >
-            <Play className="w-4 h-4 fill-black" />
-            <span>PLAY ALL</span>
+            <Play className="h-4 w-4 fill-current" />
+            play all
           </button>
 
           <button
             onClick={handleDownloadAll}
             disabled={favorites.length === 0}
-            className="cyber-button px-3 py-2 text-xs font-mono text-zinc-300 hover:text-[#00ff88] flex items-center gap-1.5 disabled:opacity-50"
+            className="btn min-h-11 sm:min-h-10"
           >
-            <Download className="w-4 h-4" />
-            <span>DOWNLOAD ALL</span>
+            <Download className="h-4 w-4" />
+            download all
           </button>
         </div>
       </div>
 
-      {/* Filter in Favorites */}
       {favorites.length > 0 && (
         <div className="relative max-w-sm">
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter favorites by title or artist..."
-            className="w-full bg-[#12141a] text-zinc-100 text-xs font-mono pl-9 pr-3 py-2 border border-[#262a34] focus:border-[#00f0ff] focus:outline-none"
+            placeholder="filter by title or artist"
+            className="field pl-11"
           />
-          <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
         </div>
       )}
 
-      {/* List */}
       {favorites.length === 0 ? (
-        <div className="p-12 border border-dashed border-[#262a34] bg-[#0d0e12] text-center text-zinc-500 font-mono text-xs">
-          <Heart className="w-10 h-10 mx-auto mb-2 text-zinc-600" />
-          <p className="font-bold text-white uppercase mb-1">No Favorite Tracks Yet</p>
-          <p>Click the heart icon on any track from YouTube, SoundCloud, or Deezer to add it here.</p>
+        <div className="hairline rounded-card border border-dashed bg-paper-2 p-8 text-center sm:p-12">
+          <Heart className="mx-auto mb-3 h-10 w-10 text-muted" />
+          <h3 className="font-display text-base font-medium lowercase text-ink">
+            no favorite tracks yet
+          </h3>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-muted">
+            tap the heart on any track and it will live here.
+          </p>
         </div>
       ) : (
-        <div className="border border-[#20242e] bg-[#101217]">
+        <div className="hairline rounded-card border p-1.5">
           {filtered.map((track, idx) => (
             <TrackRow
               key={track.id}

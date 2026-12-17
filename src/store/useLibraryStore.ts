@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { toast } from 'sonner';
 import type { Track, Playlist, DownloadItem, PlayerSettings } from '../types/nuclear';
-import { estimateFileSize } from '../utils/audioMath';
+import { downloadStore } from '../services/downloadStore';
 
 interface LibraryState {
   favorites: Track[];
@@ -22,7 +23,7 @@ interface LibraryState {
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
 
   // Downloads
-  startDownload: (track: Track) => void;
+  startDownload: (track: Track) => Promise<void>;
   removeDownload: (id: string) => void;
   isDownloaded: (trackId: string) => boolean;
 
@@ -38,6 +39,26 @@ interface LibraryState {
   importLibrary: (jsonStr: string) => boolean;
 }
 
+export function formatBytes(bytes: number): string {
+  if (!bytes) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function isPlayableTrack(track: any): track is Track {
+  return !!track && (track.source === 'youtube' || track.source === 'local');
+}
+
+function cleanTrack(track: Track): Track {
+  const videoId = track.sourceId || track.id.replace(/^yt_/, '');
+  return {
+    ...track,
+    duration: track.duration || 0,
+    streamUrl:
+      track.source === 'youtube' ? `/api/stream?sourceId=${encodeURIComponent(videoId)}` : undefined,
+  };
+}
+
 const DEFAULT_PLAYLISTS: Playlist[] = [];
 
 const DEFAULT_FAVORITES: Track[] = [];
@@ -50,7 +71,6 @@ export const useLibraryStore = create<LibraryState>()(
       downloads: [],
       history: [],
       settings: {
-        preferredSource: 'all',
         defaultQuality: 'high',
         theme: 'dark',
         volume: 0.85,
@@ -77,7 +97,7 @@ export const useLibraryStore = create<LibraryState>()(
         return get().favorites.some((t) => t.id === trackId);
       },
 
-      createPlaylist: (name, description = '', color = '#00f0ff') => {
+      createPlaylist: (name, description = '', color = 'var(--color-accent)') => {
         const newPlaylist: Playlist = {
           id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           name: name.trim() || 'Untitled Playlist',
@@ -137,56 +157,110 @@ export const useLibraryStore = create<LibraryState>()(
         }));
       },
 
-      startDownload: (track) => {
+      startDownload: async (track) => {
         const downloadId = `dl-${track.id}`;
         const existing = get().downloads.find((d) => d.id === downloadId);
-        if (existing && existing.status === 'completed') return;
+        if (existing?.status === 'completed' || existing?.status === 'downloading') return;
+        if (track.source === 'local') return;
 
-        const newItem: DownloadItem = {
+        const item: DownloadItem = {
           id: downloadId,
           track,
           status: 'downloading',
-          progress: 10,
-          fileSize: estimateFileSize(track.duration, 256),
-          downloadedAt: new Date().toISOString(),
+          progress: 0,
         };
-
         set((state) => ({
-          downloads: [newItem, ...state.downloads.filter((d) => d.id !== downloadId)],
+          downloads: [item, ...state.downloads.filter((d) => d.id !== downloadId)],
         }));
 
-        // Simulate high-speed buffer download progression for offline cache
-        let progress = 10;
-        const interval = setInterval(() => {
-          progress += Math.floor(Math.random() * 25) + 15;
-          if (progress >= 100) {
-            clearInterval(interval);
-            set((state) => ({
-              downloads: state.downloads.map((d) =>
-                d.id === downloadId
-                  ? {
-                      ...d,
-                      status: 'completed',
-                      progress: 100,
-                      fileBlobUrl: track.streamUrl || `/api/stream?id=${encodeURIComponent(track.id)}&source=${track.source}`,
-                    }
-                  : d
-              ),
-            }));
-          } else {
-            set((state) => ({
-              downloads: state.downloads.map((d) =>
-                d.id === downloadId ? { ...d, progress: Math.min(progress, 99) } : d
-              ),
-            }));
+        const patch = (updates: Partial<DownloadItem>) =>
+          set((state) => ({
+            downloads: state.downloads.map((d) => (d.id === downloadId ? { ...d, ...updates } : d)),
+          }));
+
+        try {
+          const videoId = track.sourceId || track.id.replace(/^yt_/, '');
+          const resp = await fetch(
+            `/api/download?sourceId=${encodeURIComponent(videoId)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`,
+          );
+          if (!resp.ok || !resp.body) {
+            let detail = '';
+            try {
+              const body = await resp.json();
+              detail = body?.detail || body?.error || '';
+            } catch {}
+            throw new Error(detail || `download request failed (${resp.status})`);
           }
-        }, 200);
+
+          const disposition = resp.headers.get('content-disposition') || '';
+          const utf8Name = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+          const plainName = disposition.match(/filename="([^"]+)"/i)?.[1];
+          const fileName = utf8Name
+            ? decodeURIComponent(utf8Name)
+            : plainName || `${track.artist} - ${track.title}.m4a`;
+          const mimeType = (resp.headers.get('content-type') || 'audio/mp4').split(';')[0].trim();
+          const total = Number(resp.headers.get('content-length') || 0);
+
+          const reader = resp.body.getReader();
+          const chunks: BlobPart[] = [];
+          let received = 0;
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              chunks.push(value.slice().buffer as ArrayBuffer);
+              received += value.byteLength;
+              if (total > 0) {
+                patch({ progress: Math.min(99, Math.floor((received / total) * 100)) });
+              }
+            }
+          }
+          const blob = new Blob(chunks, { type: mimeType });
+          if (blob.size === 0) throw new Error('download returned no audio bytes');
+
+          // Save the file to the device.
+          const deviceUrl = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = deviceUrl;
+          anchor.download = fileName;
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          setTimeout(() => URL.revokeObjectURL(deviceUrl), 4000);
+
+          // Keep a copy in IndexedDB for offline in-app playback.
+          await downloadStore.put({
+            id: downloadId,
+            blob,
+            fileName,
+            mimeType,
+            sizeBytes: blob.size,
+            savedAt: new Date().toISOString(),
+          });
+
+          patch({
+            status: 'completed',
+            progress: 100,
+            fileName,
+            mimeType,
+            fileSizeBytes: blob.size,
+            fileSize: formatBytes(blob.size),
+            downloadedAt: new Date().toISOString(),
+            error: undefined,
+          });
+          toast.success(`downloaded "${track.title}"`);
+        } catch (err: any) {
+          const message = String(err?.message || err || 'download failed');
+          patch({ status: 'error', progress: 0, error: message });
+          toast.error(`download failed: ${message}`);
+        }
       },
 
       removeDownload: (id) => {
         set((state) => ({
           downloads: state.downloads.filter((d) => d.id !== id),
         }));
+        downloadStore.remove(id).catch(() => {});
       },
 
       isDownloaded: (trackId) => {
@@ -225,8 +299,11 @@ export const useLibraryStore = create<LibraryState>()(
           const parsed = JSON.parse(jsonStr);
           if (Array.isArray(parsed.favorites) && Array.isArray(parsed.playlists)) {
             set({
-              favorites: parsed.favorites,
-              playlists: parsed.playlists,
+              favorites: parsed.favorites.filter(isPlayableTrack),
+              playlists: parsed.playlists.map((pl: Playlist) => ({
+                ...pl,
+                tracks: (pl.tracks || []).filter(isPlayableTrack),
+              })),
             });
             return true;
           }
@@ -238,31 +315,39 @@ export const useLibraryStore = create<LibraryState>()(
     }),
     {
       name: 'nuclear-web-library-storage-v3',
-      version: 3,
-      partialize: (state) => ({
-        favorites: state.favorites.map((t) => ({
-          ...t,
-          duration: t.duration && t.duration > 30 ? t.duration : 210,
-          streamUrl: `/api/stream?id=${encodeURIComponent(t.id)}&source=${encodeURIComponent(t.source || 'audius')}&sourceId=${encodeURIComponent(t.sourceId || t.id)}&title=${encodeURIComponent(t.title)}&artist=${encodeURIComponent(t.artist)}`,
-        })),
-        playlists: state.playlists.map((p) => ({
-          ...p,
-          tracks: p.tracks.map((t) => ({
-            ...t,
-            duration: t.duration && t.duration > 30 ? t.duration : 210,
-            streamUrl: `/api/stream?id=${encodeURIComponent(t.id)}&source=${encodeURIComponent(t.source || 'audius')}&sourceId=${encodeURIComponent(t.sourceId || t.id)}&title=${encodeURIComponent(t.title)}&artist=${encodeURIComponent(t.artist)}`,
+      version: 4,
+      migrate: (persisted: any) => {
+        const state = persisted || {};
+        const settings = { ...(state.settings || {}) };
+        delete settings.preferredSource;
+        return {
+          ...state,
+          favorites: (state.favorites || []).filter(isPlayableTrack).map(cleanTrack),
+          playlists: (state.playlists || []).map((pl: Playlist) => ({
+            ...pl,
+            tracks: (pl.tracks || []).filter(isPlayableTrack).map(cleanTrack),
           })),
-        })),
-        downloads: state.downloads.map((d) => ({
-          ...d,
-          fileBlobUrl: undefined,
-        })),
+          downloads: (state.downloads || [])
+            .filter((d: DownloadItem) => isPlayableTrack(d?.track))
+            .map((d: DownloadItem) =>
+              // Downloads recorded before real downloading existed have no
+              // bytes behind them; mark them for a fresh download.
+              d.status === 'completed' && !d.fileSizeBytes
+                ? { ...d, status: 'error' as const, progress: 0, error: 'download again to save this track' }
+                : d.status === 'downloading'
+                  ? { ...d, status: 'error' as const, progress: 0, error: 'download was interrupted' }
+                  : d,
+            ),
+          history: (state.history || []).filter(isPlayableTrack).map(cleanTrack),
+          settings,
+        };
+      },
+      partialize: (state) => ({
+        favorites: state.favorites.map(cleanTrack),
+        playlists: state.playlists.map((p) => ({ ...p, tracks: p.tracks.map(cleanTrack) })),
+        downloads: state.downloads,
         settings: state.settings,
-        history: state.history.slice(0, 50).map((t) => ({
-          ...t,
-          duration: t.duration && t.duration > 30 ? t.duration : 210,
-          streamUrl: `/api/stream?id=${encodeURIComponent(t.id)}&source=${encodeURIComponent(t.source || 'audius')}&sourceId=${encodeURIComponent(t.sourceId || t.id)}&title=${encodeURIComponent(t.title)}&artist=${encodeURIComponent(t.artist)}`,
-        })),
+        history: state.history.slice(0, 50).map(cleanTrack),
       }),
     }
   )

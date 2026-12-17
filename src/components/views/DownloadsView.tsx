@@ -1,5 +1,5 @@
 import React from 'react';
-import { Download, Play, Trash2, CheckCircle2, Clock, FileAudio, ExternalLink } from 'lucide-react';
+import { Download, Play, Trash2, CheckCircle2, Clock, FileAudio, Music, RotateCcw } from 'lucide-react';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { formatDuration } from '../../utils/audioMath';
@@ -8,172 +8,212 @@ import { toast } from 'sonner';
 export const DownloadsView: React.FC = () => {
   const downloads = useLibraryStore((s) => s.downloads);
   const removeDownload = useLibraryStore((s) => s.removeDownload);
+  const startDownload = useLibraryStore((s) => s.startDownload);
   const playTrack = usePlayerStore((s) => s.playTrack);
 
   const completed = downloads.filter((d) => d.status === 'completed');
-  const inProgress = downloads.filter((d) => d.status === 'downloading');
+  const inProgress = downloads.filter((d) => d.status === 'downloading' || d.status === 'pending');
+  const failed = downloads.filter((d) => d.status === 'error');
 
-  const handleExportMp3 = (d: any) => {
-    const downloadUrl = `/api/download?id=${encodeURIComponent(d.track.id)}&title=${encodeURIComponent(d.track.title)}&artist=${encodeURIComponent(d.track.artist)}`;
+  const handleSaveFile = (d: any) => {
+    const videoId = d.track.sourceId || d.track.id.replace(/^yt_/, '');
     const a = document.createElement('a');
-    a.href = downloadUrl;
-    a.download = `${d.track.artist} - ${d.track.title}.mp3`;
+    a.href = `/api/download?sourceId=${encodeURIComponent(videoId)}&title=${encodeURIComponent(d.track.title)}&artist=${encodeURIComponent(d.track.artist)}`;
+    a.download = d.fileName || '';
+    document.body.appendChild(a);
     a.click();
-    toast.success(`Exporting "${d.track.title}" as MP3...`);
+    a.remove();
+    toast.info(`saving "${d.track.title}" to this device`);
   };
 
   const handlePlayAllOffline = () => {
     if (completed.length > 0) {
-      const tracks = completed.map((d) => d.track);
+      const tracks = completed.map((d) => ({ ...d.track, source: 'local' as const }));
       playTrack(tracks[0], tracks);
-      toast.success(`Playing offline library (${tracks.length} tracks)`);
+      toast.success(`playing offline library (${tracks.length} tracks)`);
     }
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#20242e] pb-4">
-        <div>
-          <h2 className="font-mono text-xl font-bold text-white uppercase tracking-wider flex items-center gap-2">
-            <Download className="w-6 h-6 text-[#00ff88]" />
-            <span>OFFLINE DOWNLOADS & EXPORT</span>
+    <div className="min-w-0 flex-1 space-y-6 overflow-y-auto p-4 pb-6 text-ink sm:p-6 sm:pb-6">
+      <div className="hairline flex flex-wrap items-center justify-between gap-4 border-b pb-4">
+        <div className="min-w-0">
+          <h2 className="flex items-center gap-2 font-display text-xl font-medium lowercase text-ink sm:text-2xl">
+            <Download className="h-6 w-6 shrink-0 text-accent" />
+            downloads
           </h2>
-          <p className="text-xs text-zinc-400 mt-1">
-            {completed.length} tracks saved offline • Ready for playback without internet connection
+          <p className="mt-1 text-sm text-muted">
+            {completed.length} tracks saved offline, ready without a connection.
           </p>
         </div>
 
         {completed.length > 0 && (
-          <button
-            onClick={handlePlayAllOffline}
-            className="cyber-button-accent px-4 py-2 text-xs font-mono uppercase flex items-center gap-2"
-          >
-            <Play className="w-4 h-4 fill-black" />
-            <span>PLAY ALL OFFLINE</span>
+          <button onClick={handlePlayAllOffline} className="btn btn-primary min-h-11 sm:min-h-10">
+            <Play className="h-4 w-4 fill-current" />
+            play all offline
           </button>
         )}
       </div>
 
-      {/* In-progress Downloads */}
       {inProgress.length > 0 && (
         <div className="space-y-2">
-          <h3 className="font-mono text-xs font-bold text-[#00f0ff] uppercase tracking-wider flex items-center gap-1.5">
-            <Clock className="w-4 h-4 animate-spin" />
-            <span>DOWNLOADING ({inProgress.length})</span>
+          <h3 className="flex items-center gap-2 font-display text-base font-medium lowercase text-ink">
+            <Clock className="h-4 w-4 animate-spin text-accent" />
+            downloading <span className="text-muted">({inProgress.length})</span>
           </h3>
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             {inProgress.map((item) => (
-              <div
-                key={item.id}
-                className="cyber-panel p-3 flex items-center justify-between gap-4 bg-[#14161f]"
-              >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <img
-                    src={item.track.thumbnail}
-                    alt=""
-                    className="w-9 h-9 object-cover border border-[#2b303d] shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-xs font-bold text-white truncate">{item.track.title}</h4>
-                    <p className="text-[10px] text-zinc-400 truncate">{item.track.artist}</p>
-                    {/* Progress Bar */}
-                    <div className="w-full bg-[#20232b] h-1.5 mt-1.5 relative overflow-hidden">
-                      <div
-                        className="bg-[#00f0ff] h-full transition-all duration-300"
-                        style={{ width: `${item.progress}%` }}
-                      ></div>
-                    </div>
+              <div key={item.id} className="panel flex items-center gap-3 p-3">
+                <div className="thumb relative hidden h-10 w-10 min-[400px]:flex" aria-hidden="true">
+                  <Music className="h-4 w-4" />
+                  {item.track.thumbnail && (
+                    <img
+                      src={item.track.thumbnail}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover"
+                      loading="lazy"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                    />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="truncate text-sm font-medium text-ink">{item.track.title}</h4>
+                  <p className="truncate text-xs text-muted">{item.track.artist}</p>
+                  <div className="progress-track mt-2 h-1.5 w-full overflow-hidden">
+                    <div
+                      className="progress-fill h-full"
+                      style={{ width: `${item.progress}%` }}
+                    ></div>
                   </div>
                 </div>
-                <span className="text-xs font-mono text-[#00f0ff] shrink-0">
-                  {item.progress}%
-                </span>
+                <span className="time shrink-0">{item.progress}%</span>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* Completed Downloads */}
+      {failed.length > 0 && (
+        <div className="space-y-2">
+          <h3 className="font-display text-base font-medium lowercase text-ink">
+            needs another try <span className="text-muted">({failed.length})</span>
+          </h3>
+          {failed.map((item) => (
+            <div key={item.id} className="panel flex flex-wrap items-center gap-3 p-3">
+              <div className="min-w-0 flex-1">
+                <h4 className="truncate text-sm font-medium text-ink">{item.track.title}</h4>
+                <p className="truncate text-xs text-muted">{item.track.artist}</p>
+                <p className="mt-0.5 text-xs text-error">{item.error || 'download failed'}</p>
+              </div>
+              <button
+                onClick={() => startDownload(item.track)}
+                className="btn h-11 shrink-0 sm:h-10"
+                aria-label={`Retry download of ${item.track.title}`}
+              >
+                <RotateCcw className="h-4 w-4" />
+                retry
+              </button>
+              <button
+                onClick={() => removeDownload(item.id)}
+                className="icon-btn h-11 w-10 shrink-0 hover:text-error sm:h-10"
+                title="remove"
+                aria-label={`Remove ${item.track.title} from downloads`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="space-y-2">
-        <h3 className="font-mono text-xs font-bold text-zinc-400 uppercase tracking-wider">
-          SAVED OFFLINE TRACKS ({completed.length})
+        <h3 className="font-display text-base font-medium lowercase text-ink">
+          saved offline <span className="text-muted">({completed.length})</span>
         </h3>
 
-        {completed.length === 0 && inProgress.length === 0 ? (
-          <div className="p-12 border border-dashed border-[#262a34] bg-[#0d0e12] text-center text-zinc-500 font-mono text-xs">
-            <FileAudio className="w-10 h-10 mx-auto mb-2 text-zinc-600" />
-            <p className="font-bold text-white uppercase mb-1">No Offline Downloads</p>
-            <p>Click the download icon on any song or playlist to save it for offline listening.</p>
+        {completed.length === 0 && inProgress.length === 0 && failed.length === 0 ? (
+          <div className="hairline rounded-card border border-dashed bg-paper-2 p-8 text-center sm:p-12">
+            <FileAudio className="mx-auto mb-3 h-10 w-10 text-muted" />
+            <h4 className="font-display text-base font-medium lowercase text-ink">
+              no offline downloads
+            </h4>
+            <p className="mx-auto mt-1 max-w-sm text-sm text-muted">
+              tap the download icon on any track to save the audio file to this device and keep an offline copy here.
+            </p>
           </div>
         ) : (
-          <div className="border border-[#20242e] bg-[#101217]">
+          <div className="hairline rounded-card border p-1.5">
             {completed.map((item, idx) => (
-              <div
-                key={item.id}
-                className="group flex items-center justify-between p-3 border-b border-[#1c1f26] hover:bg-[#161821] transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <div className="w-6 text-center text-xs font-mono text-zinc-500">
-                    <CheckCircle2 className="w-4 h-4 text-[#00ff88] mx-auto" />
-                  </div>
+              <div key={item.id} className="track-row group w-full min-w-0">
+                <CheckCircle2 className="hidden h-4 w-4 shrink-0 text-accent md:block" aria-hidden="true" />
 
-                  <img
-                    src={item.track.thumbnail}
-                    alt=""
-                    className="w-10 h-10 object-cover border border-[#2b303d] shrink-0"
-                  />
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <h4
-                        onClick={() => playTrack(item.track)}
-                        className="text-xs font-bold text-white hover:text-[#00f0ff] cursor-pointer truncate"
-                      >
-                        {item.track.title}
-                      </h4>
-                      <span className="text-[9px] font-mono px-1 py-0.2 bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
-                        OFFLINE
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-zinc-400 truncate">{item.track.artist}</p>
-                    <div className="text-[10px] font-mono text-zinc-500 mt-0.5">
-                      {item.fileSize || '4.8 MB'} • {formatDuration(item.track.duration)}
-                    </div>
-                  </div>
+                <div className="thumb relative hidden h-10 w-10 min-[400px]:flex" aria-hidden="true">
+                  <Music className="h-4 w-4" />
+                  {item.track.thumbnail && (
+                    <img
+                      src={item.track.thumbnail}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover"
+                      loading="lazy"
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                    />
+                  )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <h4
+                      onClick={() => playTrack({ ...item.track, source: 'local' })}
+                      className="cursor-pointer truncate text-sm font-medium text-ink hover:text-accent"
+                    >
+                      {item.track.title}
+                    </h4>
+                    <span className="chip hidden shrink-0 min-[400px]:inline-flex">offline</span>
+                  </div>
+                  <p className="truncate text-xs text-muted">{item.track.artist}</p>
+                  <p className="mt-0.5 flex items-center gap-1 text-xs text-muted">
+                    <span>{item.fileSize || 'saved'}</span>{item.fileName ? <><span aria-hidden="true">·</span><span className="truncate">{item.fileName}</span></> : null}
+                    <span aria-hidden="true">·</span>
+                    <span className="time">{formatDuration(item.track.duration)}</span>
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center">
                   <button
-                    onClick={() => playTrack(item.track)}
-                    className="cyber-button p-2 text-xs font-mono text-zinc-200 hover:text-[#00f0ff] flex items-center gap-1"
-                    title="Play Track"
+                    onClick={() => playTrack({ ...item.track, source: 'local' })}
+                    className="icon-btn icon-btn-wide h-11 min-w-10 sm:h-10"
+                    title="play track"
+                    aria-label={`Play ${item.track.title}`}
                   >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span className="hidden sm:inline">PLAY</span>
+                    <Play className="h-4 w-4 fill-current" />
+                    <span className="hidden sm:inline">play</span>
                   </button>
 
                   <button
-                    onClick={() => handleExportMp3(item)}
-                    className="cyber-button p-2 text-xs font-mono text-zinc-200 hover:text-[#00ff88] flex items-center gap-1"
-                    title="Save MP3 File"
+                    onClick={() => handleSaveFile(item)}
+                    className="icon-btn icon-btn-wide h-11 min-w-10 sm:h-10"
+                    title="save the audio file to this device"
+                    aria-label={`Save ${item.track.title} to this device`}
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">EXPORT MP3</span>
+                    <Download className="h-4 w-4" />
+                    <span className="hidden sm:inline">save file</span>
                   </button>
 
                   <button
                     onClick={() => {
                       removeDownload(item.id);
-                      toast.info(`Removed "${item.track.title}" from downloads`);
+                      toast.info(`removed "${item.track.title}" from downloads`);
                     }}
-                    className="p-2 text-zinc-500 hover:text-red-400 transition-colors"
-                    title="Delete download"
+                    className="icon-btn h-11 w-10 shrink-0 hover:text-error sm:h-10"
+                    title="delete download"
                     aria-label={`Delete download ${item.track.title}`}
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               </div>

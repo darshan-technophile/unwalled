@@ -25,10 +25,11 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
 
   if (!playlist) {
     return (
-      <div className="flex-1 p-6 flex flex-col items-center justify-center text-zinc-400">
-        <p>Playlist not found.</p>
-        <button onClick={onBack} className="cyber-button mt-4 px-4 py-2 text-xs font-mono">
-          Return to Playlists
+      <div className="flex min-w-0 flex-1 flex-col items-center justify-center p-4 pb-6 text-center text-ink sm:p-6 sm:pb-6">
+        <p className="text-sm text-muted">playlist not found.</p>
+        <button onClick={onBack} className="btn mt-4 min-h-11 sm:min-h-10">
+          <ArrowLeft className="h-4 w-4" />
+          back to playlists
         </button>
       </div>
     );
@@ -59,86 +60,82 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-6">
-      {/* Back button */}
-      <button
-        onClick={onBack}
-        className="cyber-button px-3 py-1.5 text-xs font-mono text-zinc-400 hover:text-white flex items-center gap-1.5"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        <span>BACK TO PLAYLISTS</span>
+    <div className="min-w-0 flex-1 space-y-6 overflow-y-auto p-4 pb-6 text-ink sm:p-6 sm:pb-6">
+      <button onClick={onBack} className="btn btn-quiet min-h-11 sm:min-h-10">
+        <ArrowLeft className="h-4 w-4" />
+        back to playlists
       </button>
 
-      {/* Hero Header */}
-      <div
-        className="cyber-panel p-6 border-l-4 relative overflow-hidden"
-        style={{ borderLeftColor: playlist.color || '#00f0ff' }}
-      >
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 relative z-10">
-          <div>
-            <span className="text-[10px] font-mono uppercase bg-[#181a20] text-zinc-400 px-2 py-0.5 border border-[#2b303d]">
-              PLAYLIST
-            </span>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-white font-mono mt-2">
+      <div className="panel relative overflow-hidden p-4 sm:p-6">
+        <div className="relative flex flex-col justify-between gap-4 md:flex-row md:items-end">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span
+                className="h-3 w-3 shrink-0 rounded-pill"
+                style={{ backgroundColor: playlist.color || 'var(--color-accent)' }}
+                aria-hidden="true"
+              />
+              <span className="chip chip-outline">playlist</span>
+            </div>
+            <h1 className="mt-3 break-words font-display text-xl font-medium text-ink sm:text-2xl">
               {playlist.name}
             </h1>
-            <p className="text-xs text-zinc-400 mt-1 max-w-xl">
-              {playlist.description || 'Custom multi-provider playlist'}
+            <p className="mt-1 max-w-xl text-sm text-muted">
+              {playlist.description || 'a custom mix, yours to shape.'}
             </p>
-            <div className="flex items-center gap-3 text-xs font-mono text-zinc-500 mt-3">
-              <span>{playlist.tracks.length} TRACKS</span>
-              <span>•</span>
-              <span>TOTAL DURATION: {formatDuration(totalSeconds)}</span>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+              <span>{playlist.tracks.length} tracks</span>
+              <span aria-hidden="true">·</span>
+              <span className="time">{formatDuration(totalSeconds)}</span>
+              <span>total</span>
             </div>
           </div>
 
-          {/* Action buttons */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handlePlayAll}
               disabled={playlist.tracks.length === 0}
-              className="cyber-button-accent px-4 py-2 text-xs font-mono uppercase flex items-center gap-2 disabled:opacity-50"
+              className="btn btn-primary min-h-11 sm:min-h-10"
             >
-              <Play className="w-4 h-4 fill-black" />
-              <span>PLAY ALL</span>
+              <Play className="h-4 w-4 fill-current" />
+              play all
             </button>
 
             <button
               onClick={handleDownloadAll}
               disabled={playlist.tracks.length === 0}
-              className="cyber-button px-3 py-2 text-xs font-mono text-zinc-300 hover:text-[#00ff88] flex items-center gap-1.5 disabled:opacity-50"
-              title="Download all tracks for offline listening"
+              className="btn min-h-11 hover:bg-paper-3 sm:min-h-10"
+              title="download all tracks for offline listening"
             >
-              <Download className="w-4 h-4" />
-              <span>DOWNLOAD ALL</span>
+              <Download className="h-4 w-4" />
+              download all
             </button>
 
             <button
               onClick={handleDelete}
-              className="cyber-button px-3 py-2 text-xs font-mono text-zinc-400 hover:text-red-400 flex items-center gap-1.5"
-              title="Delete Playlist"
+              className="btn min-h-11 text-error hover:bg-paper-3 hover:text-error sm:min-h-10"
+              title="delete playlist"
             >
-              <Trash2 className="w-4 h-4" />
-              <span>DELETE</span>
+              <Trash2 className="h-4 w-4" />
+              delete
             </button>
           </div>
         </div>
       </div>
 
-      {/* Tracks Table */}
       <div className="space-y-2">
-        <h3 className="font-mono text-xs font-bold text-zinc-400 uppercase tracking-wider">
-          PLAYLIST TRACKS ({playlist.tracks.length})
+        <h3 className="font-display text-base font-medium lowercase text-ink">
+          tracks <span className="text-muted">({playlist.tracks.length})</span>
         </h3>
 
         {playlist.tracks.length === 0 ? (
-          <div className="border border-dashed border-[#262a34] bg-[#0d0e12] p-8 text-center text-zinc-500 text-xs font-mono">
-            No tracks in this playlist yet. Search for tracks across YouTube, SoundCloud, or Deezer and add them!
+          <div className="hairline rounded-card border border-dashed bg-paper-2 p-8 text-center text-sm text-muted">
+            no tracks yet. search youtube and add some.
           </div>
         ) : (
-          <div className="border border-[#20242e] bg-[#101217]">
+          <div className="hairline rounded-card border p-1.5">
             {playlist.tracks.map((track, idx) => (
-              <div key={track.id} className="relative group">
+              <div key={track.id} className="group flex min-w-0 items-center gap-1">
                 <TrackRow
                   track={track}
                   index={idx}
@@ -149,11 +146,11 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
                     removeTrackFromPlaylist(playlist.id, track.id);
                     toast.info(`Removed "${track.title}" from playlist`);
                   }}
-                  className="absolute right-36 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 p-1 text-zinc-500 hover:text-red-400 transition-opacity"
-                  title="Remove from playlist"
+                  className="icon-btn h-11 w-9 min-w-9 shrink-0 hover:text-error sm:h-10 sm:w-10 sm:min-w-10"
+                  title="remove from playlist"
                   aria-label={`Remove ${track.title} from playlist`}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="h-4 w-4" />
                 </button>
               </div>
             ))}
