@@ -5,17 +5,26 @@
  * VISIONOS + po_token and ranged-probes itag 140 past 2 MB.
  * Returns stage results only, never token values.
  */
-import { JSDOM } from 'jsdom';
-import { BotGuardClient, getChallenge } from 'bgutils-js/botguard';
-import { WebPoMinter } from 'bgutils-js/webpo';
-import { GOOG_API_KEY, GOOG_BASE_URL } from 'bgutils-js/utils';
 import { Innertube } from 'youtubei.js';
+
+// Dynamic imports: Vercel's function loader hits ERR_REQUIRE_ESM on
+// static imports of jsdom/bgutils-js; import() loads them as real ESM.
+async function loadDeps() {
+  const { JSDOM } = await import('jsdom');
+  const { BotGuardClient, getChallenge } = await import('bgutils-js/botguard');
+  const { WebPoMinter } = await import('bgutils-js/webpo');
+  const { GOOG_API_KEY, GOOG_BASE_URL } = await import('bgutils-js/utils');
+  return { JSDOM, BotGuardClient, getChallenge, WebPoMinter, GOOG_API_KEY, GOOG_BASE_URL };
+}
 
 const VIDEO_ID = 'fHI8X4OXluQ';
 const REQUEST_KEY = 'O43z0dpjhgX20SCx4KAo';
 
 async function mintPoToken(stages: any): Promise<string> {
   const t0 = Date.now();
+  const { JSDOM, BotGuardClient, getChallenge, WebPoMinter, GOOG_API_KEY, GOOG_BASE_URL } =
+    await loadDeps();
+  stages.depsMs = Date.now() - t0;
   const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', {
     url: 'https://www.youtube.com/',
     pretendToBeVisual: true,
