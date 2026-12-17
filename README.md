@@ -1,77 +1,159 @@
-# Unwalled Web Music Player
+# unwalled
 
-A free, open web music player that streams from YouTube. No subscriptions, no paywalls. Made by Darshan.S.
+**music without paywalls.**
 
-## What works
+Unwalled is a free music player for **Android, Windows and Linux**. Search
+anything on YouTube and play it in full, with a real 5-band equalizer,
+lyrics that follow the song, and downloads that land on your device as
+actual `.m4a` files. No subscription, no ads, no account.
 
-- Search YouTube, or paste a YouTube link, and play full tracks
-- Trending tracks on the dashboard
-- A real 5-band equalizer and visualizer: audio plays through one HTML5
-  element fed by a same-origin stream proxy, so Web Audio can process it
-- Synced lyrics from LRCLIB, tap a line to jump to it
-- Downloads that save the actual audio file (`.m4a`) to your device and
-  keep an offline copy in the browser (IndexedDB) for in-app playback
-- Playlists, favorites, queue, history, light and dark themes
-- Mobile layout with a bottom tab bar and compact player
+Landing page with download buttons: https://unwalled.vercel.app
 
-## Tech Stack
+## screenshots
 
-- React 19 + Vite + TypeScript
-- Express server (`server.ts` for local dev) + Vercel serverless functions (`api/`)
-- Tailwind CSS v4, Zustand, TanStack Query, Sonner, Lucide React
-- YouTube search: `yt-search`; YouTube audio: `youtubei.js` (VISIONOS client, itag 140 m4a preferred; other clients' audio URLs are preview-limited to the first megabyte without a PO token, VISIONOS URLs serve full ranged reads)
-- Lyrics: LRCLIB (free, no key)
-- Design: Hallmark Ultraviolet theme (lavender light, violet-black night, Outfit over Onest)
+| desktop | mobile |
+| --- | --- |
+| ![Unwalled on desktop, dark theme, trending track list with sidebar and player bar](docs/screenshots/desktop.png) | ![Unwalled on a phone, dark theme, track list with compact player and bottom tab bar](docs/screenshots/mobile.png) |
 
-## Project Structure
+| synced lyrics | equalizer | downloads |
+| --- | --- | --- |
+| ![Synced lyrics view with the current line highlighted](docs/screenshots/lyrics.png) | ![5-band equalizer panel](docs/screenshots/equalizer.png) | ![Downloads view with saved tracks](docs/screenshots/downloads.png) |
 
-```
-api/                  # Vercel serverless functions
-  lib/youtube.ts      # Shared resolve/proxy/search/lyrics helpers
-  search.ts           # /api/search - YouTube search and pasted links
-  top-tracks.ts       # /api/top-tracks - Trending from YouTube
-  stream.ts           # /api/stream - Proxied audio with Range support
-  download.ts         # /api/download - Same audio as an attachment (.m4a)
-  lyrics.ts           # /api/lyrics - LRCLIB synced and plain lyrics
-src/
-  components/         # React components and views
-  services/           # audioEngine.ts (HTML5 + EQ + analyser), downloadStore.ts (IndexedDB)
-  store/              # usePlayerStore, useLibraryStore (Zustand, persisted)
-  types/              # nuclear.ts (TypeScript types)
-server.ts             # Local dev Express server (same /api routes + Vite middleware)
-vercel.json           # Vercel build config (static build + node functions)
-```
+## features
 
-## Local Development
+- **search and stream** — search YouTube or paste a YouTube link, play full
+  tracks, browse trending on the home screen
+- **a real 5-band equalizer** — every track plays through one audio engine,
+  so the EQ and the visualizer process the actual sound, streamed or
+  downloaded
+- **synced lyrics** — from [LRCLIB](https://lrclib.net), scrolling with the
+  song; tap a line to jump to it. No match is reported honestly, never faked
+- **downloads are real files** — save any track as an honest `.m4a` file to
+  `~/Music/Unwalled` on desktop or app storage on Android, with real
+  progress and offline playback in the app. The file is yours to play
+  anywhere
+- **playlists, favorites, queue, history** — your library lives on your
+  device, not in somebody else's cloud
+- **no ads, no account** — open the app, search, press play
+- **light and dark** — lavender by day, violet-black by night; sidebar on
+  desktop, bottom tab bar and compact player on your phone
+
+## download
+
+Latest release, **v0.1.0**. Direct links, one tap per platform:
+
+| platform | file | link |
+| --- | --- | --- |
+| Android (arm64, Android 7+) | `Unwalled-android.apk` | [download .apk](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-android.apk) |
+| Windows 10/11 (64-bit) | `Unwalled-windows-x64-setup.exe` | [download .exe](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-windows-x64-setup.exe) |
+| Windows 10/11 (64-bit, MSI) | `Unwalled-windows-x64.msi` | [download .msi](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-windows-x64.msi) |
+| Linux (any distro) | `Unwalled-linux-x86_64.AppImage` | [download .AppImage](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-x86_64.AppImage) |
+| Linux (Debian/Ubuntu) | `Unwalled-linux-amd64.deb` | [download .deb](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-amd64.deb) |
+
+All releases: https://github.com/darshan-technophile/unwalled/releases
+
+### install notes (read this, the builds are unsigned)
+
+Code-signing certificates and store listings cost money, and Unwalled is a
+free side project. So the builds ship unsigned for now and your system will
+double-check with you. Unsigned is not the same as unsafe, and the source
+is right here if you want to check.
+
+**Android** — the APK is debug-signed and built for arm64. When you open
+it, Android will ask you to allow installs from your browser: tap
+**Settings** in the prompt, allow it, go back and install. Play Protect may
+also warn; choose **Install anyway**.
+
+**Windows** — SmartScreen will say **"Windows protected your PC"**. Click
+**More info**, then **Run anyway**. The `.exe` is the normal installer; the
+`.msi` is there if you prefer it.
+
+**Linux** — AppImage: make it executable and run it.
 
 ```bash
-npm install
-npm run dev          # tsx server.ts on port 3000, API included
-npm run build        # Vite production build
-npm run lint         # tsc --noEmit
+chmod +x Unwalled-linux-x86_64.AppImage
+./Unwalled-linux-x86_64.AppImage
 ```
 
-## Deployment (Vercel)
+Debian/Ubuntu package:
 
-- Frontend: `@vercel/static-build` to `dist/`
-- API: `@vercel/node` for `api/*.ts`
-- Routes map `/api/search`, `/api/top-tracks`, `/api/stream`, `/api/download`, `/api/lyrics`
+```bash
+sudo apt install ./Unwalled-linux-amd64.deb
+```
 
-## Key Design Decisions
+## how it works
 
-- One playback path: every track plays through the HTML5 audio engine.
-  Streamed tracks come from `/api/stream`, which resolves the YouTube
-  audio format server-side and proxies the bytes same-origin with Range
-  passthrough (seeking works, nothing is buffered whole in memory).
-  That is what makes the equalizer and visualizer real.
-- Downloads use the same proxy with an attachment disposition and an
-  honest `.m4a` filename. The client streams the response for real
-  progress, saves the file to the device, and stores the blob in
-  IndexedDB so the track plays offline in-app.
-- Lyrics are cleaned before searching LRCLIB (official-video clutter,
-  featuring credits and channel suffixes stripped), preferring a synced
-  match near the track duration. No match is reported honestly.
-- Persisted libraries from older versions are migrated on load: tracks
-  from removed sources are filtered out, and old fake downloads are
-  marked for a fresh download.
-- No pre-added playlists or favorites; clean state on first load.
+Unwalled is a [Tauri 2](https://tauri.app) app: a React front end in a
+native shell, one codebase for Android, Windows and Linux.
+
+The important part is where the audio comes from. Earlier versions streamed
+through a server, and YouTube blocks datacenter IPs, so playback from the
+cloud kept breaking. The app now resolves audio **on your own device**,
+straight from YouTube with
+[youtubei.js](https://github.com/LuanRT/YouTube.js), the way your browser
+would. No server in the middle means no server bill, nothing to charge you
+for, and playback that works from a normal home or mobile connection.
+
+Every track, streamed or downloaded, plays through one HTML5 audio engine.
+That single path is what makes the 5-band equalizer and the visualizer
+real instead of decorative. Downloads stream the same audio to a real
+`.m4a` file on disk (`~/Music/Unwalled` on desktop, app storage on
+Android) and play back from that file offline. Lyrics come from LRCLIB
+with the title cleaned up first (official-video clutter, featuring credits
+and channel suffixes stripped), preferring a synced match near the track
+duration.
+
+Design: Hallmark Ultraviolet theme (lavender light, violet-black night,
+Outfit over Onest), kept at 0 FAIL / 0 REFLEX by sloplint.
+
+## build from source
+
+Prerequisites:
+
+- Node.js 20+ and npm
+- Rust (stable) via [rustup](https://rustup.rs)
+- Tauri's system dependencies for your OS:
+  https://tauri.app/start/prerequisites/
+  (on Linux that includes `libwebkit2gtk-4.1-dev` and friends; on Windows,
+  the Microsoft C++ build tools and WebView2)
+- For Android additionally: Android Studio or the Android SDK + NDK, and
+  the Rust Android targets (`rustup target add aarch64-linux-android` and
+  friends). See https://tauri.app/start/prerequisites/#android
+
+```bash
+git clone https://github.com/darshan-technophile/unwalled.git
+cd unwalled
+npm install
+
+npm run tauri dev        # desktop app, hot reload
+npm run tauri build      # desktop installers for your OS
+```
+
+Android:
+
+```bash
+npm run tauri android init   # first time only
+npm run tauri android dev    # run on a connected device or emulator
+npm run tauri android build  # release APK/AAB
+```
+
+Useful checks:
+
+```bash
+npm run build   # Vite production build of the front end
+npm run lint    # tsc --noEmit
+```
+
+The repo also still contains the old web version's serverless API under
+`api/` and the landing page under `landing/` (what unwalled.vercel.app
+serves now). The app itself does not need either.
+
+## credit
+
+Made by **Darshan** — Instagram [@darsh.ml](https://www.instagram.com/darsh.ml/),
+GitHub [darshan-technophile](https://github.com/darshan-technophile).
+
+## license
+
+No license file yet, so default copyright applies: all rights reserved by
+Darshan. Ask before reusing the code.
