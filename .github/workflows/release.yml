@@ -1,12 +1,10 @@
-# Unwalled release builds: Linux (AppImage + deb), Windows (NSIS + MSI),
-# Android (debug-signed APK, arm64). Free GitHub Actions only, no paid
-# signing. Assets land on the rolling v0.1.0 release with stable names
-# so unwalled.vercel.app can link straight to them:
+# Unwalled release builds: Linux only (x86_64 + Raspberry Pi arm64,
+# AppImage + deb). Windows/Android dropped 2026-12-18 (Shellbeats is
+# Linux/macOS only). Free GitHub Actions only, no paid signing. Assets
+# land on the rolling v0.1.0 release with stable names so
+# unwalled.vercel.app can link straight to them:
 #   Unwalled-linux-x86_64.AppImage
 #   Unwalled-linux-amd64.deb
-#   Unwalled-windows-x64-setup.exe
-#   Unwalled-windows-x64.msi
-#   Unwalled-android.apk
 #   Unwalled-linux-arm64.AppImage
 #   Unwalled-linux-arm64.deb
 name: Release
@@ -43,26 +41,17 @@ jobs:
           if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
               --title "Unwalled $RELEASE_TAG" \
-              --notes "Unwalled for Linux, Raspberry Pi (arm64), Windows and Android. Music without paywalls, by Darshan (@darsh.ml). Builds are unsigned/debug-signed (free CI, no paid certificates): Windows SmartScreen may warn, choose 'More info' then 'Run anyway'. Android: allow installs from your browser/files app."
+              --notes "Unwalled for Linux and Raspberry Pi (arm64). A GUI around Shellbeats. Music without paywalls, by Darshan (@darsh.ml)."
           fi
 
   desktop:
-    name: Desktop (${{ matrix.os }})
+    name: Desktop (Linux x86_64)
     needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            bundles: appimage deb
-          - os: windows-latest
-            bundles: nsis msi
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Linux system dependencies
-        if: startsWith(matrix.os, 'ubuntu')
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav gstreamer1.0-pulseaudio gstreamer1.0-alsa libncurses-dev libcurl4-openssl-dev libcjson-dev
@@ -84,25 +73,19 @@ jobs:
       - name: Generate icon set from SVG source
         run: npx tauri icon src-tauri/icons/icon.svg
 
-      - name: Build Shellbeats engine (Linux)
-        if: startsWith(matrix.os, 'ubuntu')
+      - name: Build Shellbeats engine
         run: make -C shellbeats
 
       - name: Build app and bundles
         shell: bash
-        run: npx tauri build --bundles ${{ matrix.bundles }}
+        run: npx tauri build --bundles appimage deb
 
       - name: Collect assets with stable names
         shell: bash
         run: |
           mkdir -p release-assets
-          if [ "${{ matrix.os }}" = "ubuntu-22.04" ]; then
-            cp src-tauri/target/release/bundle/appimage/*.AppImage release-assets/Unwalled-linux-x86_64.AppImage
-            cp src-tauri/target/release/bundle/deb/*.deb release-assets/Unwalled-linux-amd64.deb
-          else
-            cp src-tauri/target/release/bundle/nsis/*-setup.exe release-assets/Unwalled-windows-x64-setup.exe
-            cp src-tauri/target/release/bundle/msi/*.msi release-assets/Unwalled-windows-x64.msi
-          fi
+          cp src-tauri/target/release/bundle/appimage/*.AppImage release-assets/Unwalled-linux-x86_64.AppImage
+          cp src-tauri/target/release/bundle/deb/*.deb release-assets/Unwalled-linux-amd64.deb
           ls -la release-assets
 
       - name: Upload to release
@@ -176,127 +159,3 @@ jobs:
           overwrite_files: true
           fail_on_unmatched_files: true
 
-  android:
-    name: Android APK (arm64, debug-signed)
-    needs: prepare
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Set up Android SDK and NDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: "platform-tools platforms;android-35 platforms;android-37.0 build-tools;35.0.0 build-tools;37.0.0 ndk;26.1.10909125"
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Generate icon set from SVG source
-        run: npx tauri icon src-tauri/icons/icon.svg
-
-      - name: Initialise Android project
-        env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.1.10909125
-        run: npx tauri android init --ci
-
-      - name: Generate debug keystore and wire signing
-        run: |
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/unwalled-debug.keystore" \
-            -alias androiddebugkey -storepass android -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
-          cat > src-tauri/gen/android/keystore.properties <<EOF
-          storeFile=$RUNNER_TEMP/unwalled-debug.keystore
-          storePassword=android
-          keyAlias=androiddebugkey
-          keyPassword=android
-          EOF
-          # The Tauri template's build.gradle.kts reads keystore.properties
-          # when present. If a future template drops that, patch signing in.
-          python3 - <<'PY'
-          import pathlib
-          p = pathlib.Path("src-tauri/gen/android/app/build.gradle.kts")
-          text = p.read_text()
-          if "keystore.properties" not in text:
-              signing = '''
-              val keystorePropertiesFile = rootProject.file("keystore.properties")
-              val keystoreProperties = java.util.Properties()
-              if (keystorePropertiesFile.exists()) {
-                  keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
-              }
-              '''
-              lines = text.splitlines(keepends=True)
-              insert_at = 0
-              for i, line in enumerate(lines):
-                  if line.startswith("import "):
-                      insert_at = i + 1
-              lines.insert(insert_at, signing)
-              text = "".join(lines)
-              text = text.replace(
-                  "buildTypes {",
-                  """signingConfigs {
-                      create("release") {
-                          keyAlias = keystoreProperties["keyAlias"] as String
-                          keyPassword = keystoreProperties["keyPassword"] as String
-                          storeFile = file(keystoreProperties["storeFile"] as String)
-                          storePassword = keystoreProperties["storePassword"] as String
-                      }
-                  }
-                  buildTypes {""",
-                  1,
-              )
-              text = text.replace(
-                  'getByName("release") {',
-                  'getByName("release") {\n            signingConfig = signingConfigs.getByName("release")',
-                  1,
-              )
-              p.write_text(text)
-              print("patched build.gradle.kts signing")
-          else:
-              print("template already reads keystore.properties")
-          PY
-
-      - name: Build APK
-        env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.1.10909125
-        run: npx tauri android build --apk --target aarch64 --ci
-
-      - name: Collect APK with stable name
-        run: |
-          mkdir -p release-assets
-          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" ! -name "*unsigned*" | head -n 1)
-          if [ -z "$APK" ]; then
-            echo "No signed APK produced. Outputs:"
-            find src-tauri/gen/android/app/build/outputs -type f || true
-            exit 1
-          fi
-          echo "APK: $APK"
-          cp "$APK" release-assets/Unwalled-android.apk
-          ls -la release-assets
-
-      - name: Upload to release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          files: release-assets/*
-          overwrite_files: true
-          fail_on_unmatched_files: true
