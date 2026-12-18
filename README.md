@@ -172,9 +172,8 @@ npm run build   # Vite production build of the front end
 npm run lint    # tsc --noEmit
 ```
 
-The repo also still contains the old web version's serverless API under
-`api/` and the landing page under `landing/` (what unwalled.vercel.app
-serves now). The app itself does not need either.
+The landing page under `landing/` is what unwalled.vercel.app
+serves; the app itself does not need it.
 
 ## credit
 

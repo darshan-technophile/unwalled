@@ -5,8 +5,6 @@ import type { Track, Playlist, DownloadItem, PlayerSettings } from '../types/nuc
 import {
   deleteLocalDownload,
   downloadTrack,
-  isTauri,
-  streamUrlFor,
   type LocalDownload,
 } from '../services/platform';
 
@@ -60,7 +58,6 @@ function cleanTrack(track: Track): Track {
   return {
     ...track,
     duration: track.duration || 0,
-    streamUrl: track.source === 'youtube' ? streamUrlFor(track) : undefined,
   };
 }
 
@@ -230,13 +227,8 @@ export const useLibraryStore = create<LibraryState>()(
           downloads: state.downloads.filter((d) => d.id !== id),
         }));
         if (item) {
-          // Tauri: deletes the file. Web: deletes the IndexedDB copy.
           deleteLocalDownload(item).catch(() => {
-            toast.error(
-              isTauri()
-                ? 'removed from the list, but the file could not be deleted'
-                : 'removed from the list, but the offline copy could not be deleted',
-            );
+            toast.error('removed from the list, but the file could not be deleted');
           });
         }
       },
