@@ -49,16 +49,19 @@
         "depends": [
           "libwebkit2gtk-4.1-0",
           "libgtk-3-0",
-          "gstreamer1.0-plugins-base",
-          "gstreamer1.0-plugins-good",
-          "gstreamer1.0-libav"
+          "mpv",
+          "ffmpeg",
+          "curl",
+          "libncursesw6",
+          "libcurl4",
+          "libcjson1"
         ]
       },
       "appimage": {
         "bundleMediaFramework": true
       }
     },
-    "longDescription": "Unwalled is a music player by Darshan (@darsh.ml). Search, stream with a 5-band equalizer, read synced lyrics and download real .m4a files to your device.",
+    "longDescription": "Unwalled is a music player by Darshan (@darsh.ml). On Linux and Raspberry Pi it is a GUI around Shellbeats (mpv + yt-dlp): search, stream with a 5-band equalizer, read synced lyrics and download real .mp3 files to ~/Music/shellbeats.",
     "publisher": "Darshan",
     "shortDescription": "Music without paywalls",
     "targets": "all"

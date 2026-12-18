@@ -26,8 +26,13 @@ pub const UA_VISIONOS: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) Ap
 const VISIONOS_VERSION: &str = "1.02";
 const RESOLVED_TTL: Duration = Duration::from_secs(30 * 60);
 const SESSION_TTL: Duration = Duration::from_secs(6 * 60 * 60);
-/// Upstream googlevideo reads are always ranged; 1 MiB chunks.
-pub const CHUNK_BYTES: u64 = 1024 * 1024;
+/// Upstream googlevideo reads are always ranged. 256 KiB chunks:
+/// on the Pi a 1 MiB chunk body read failed repeatedly with reqwest
+/// "error decoding response body" (connection drop/reset or the old
+/// 60 s total-request timeout on a slow link), and smaller ranges
+/// plus partial-progress resume (fetch_chunk) make progress
+/// monotonic instead of restarting the same range forever.
+pub const CHUNK_BYTES: u64 = 256 * 1024;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,13 +87,22 @@ pub struct AppState {
     pub downloads_dir: Arc<Mutex<Option<std::path::PathBuf>>>,
     /// Base URL of the localhost stream server, set at startup.
     pub stream_base: Arc<Mutex<Option<String>>>,
+    /// Shellbeats daemon client (Linux engine; unused elsewhere).
+    pub shellbeats: crate::shellbeats::Daemon,
 }
 
 impl AppState {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(60))
+            // No total-request timeout: it covered the whole body
+            // read, so a slow googlevideo chunk on the Pi died as
+            // "error decoding response body". read_timeout only
+            // fires when the body actually stalls.
+            .read_timeout(Duration::from_secs(30))
+            // No http2 feature in Cargo.toml, so this client is
+            // HTTP/1.1-only already; each chunk gets its own
+            // connection from the pool.
             .build()
             .expect("failed to build HTTP client");
         Self {
@@ -97,6 +111,7 @@ impl AppState {
             resolved: Arc::new(Mutex::new(HashMap::new())),
             downloads_dir: Arc::new(Mutex::new(None)),
             stream_base: Arc::new(Mutex::new(None)),
+            shellbeats: crate::shellbeats::Daemon::default(),
         }
     }
 }
@@ -624,50 +639,105 @@ pub async fn invalidate_resolved(state: &AppState, video_id: &str) {
 /// Fetch one ranged chunk from googlevideo. No spoofed User-Agent: a
 /// mismatched UA makes googlevideo 403 ranged reads past the first
 /// chunk (verified in the web build). Returns (bytes, total, status).
+///
+/// Body reads are streamed and partial progress is kept: if the
+/// connection drops/resets mid-body (reqwest "error decoding
+/// response body", seen deterministically on the Pi for one track
+/// while another streamed fine through this same code), the retry
+/// resumes the range at start+got instead of restarting it. If
+/// attempts run out with partial bytes, those are returned and the
+/// caller advances its offset, so progress is monotonic.
 pub async fn fetch_chunk(
     state: &AppState,
     audio: &ResolvedAudio,
     start: u64,
     end_inclusive: u64,
 ) -> Result<(Vec<u8>, Option<u64>, u16), String> {
-    // Retry transient read failures: googlevideo connections drop
-    // mid-body often enough that a single attempt fails downloads
-    // with reqwest "error decoding response body" (Pi hardware).
+    // Clamp to the known file size so the final chunk is not
+    // mistaken for a short body and retried past EOF.
+    let end_inclusive = match audio.content_length {
+        Some(t) if t > 0 => end_inclusive.min(t - 1),
+        _ => end_inclusive,
+    };
+    let want = (end_inclusive - start + 1) as usize;
+    let mut got: Vec<u8> = Vec::with_capacity(want);
+    let mut total: Option<u64> = audio.content_length;
     let mut last_err = String::new();
-    for attempt in 0..3 {
-        match fetch_chunk_once(state, audio, start, end_inclusive).await {
-            Ok(result) => return Ok(result),
-            Err(e) => {
+    for attempt in 0..6 {
+        let resume = start + got.len() as u64;
+        match fetch_chunk_once(state, audio, resume, end_inclusive, &mut got).await {
+            Ok((chunk_total, status)) => {
+                if chunk_total.is_some() {
+                    total = chunk_total;
+                }
+                if status != 206 && status != 200 {
+                    return Ok((got, total, status));
+                }
+                if got.len() >= want {
+                    got.truncate(want);
+                    return Ok((got, total, status));
+                }
+                // Short body without an error (upstream closed
+                // early): resume the remainder.
+                last_err = format!(
+                    "short body: {} of {want} bytes for {start}-{end_inclusive}",
+                    got.len()
+                );
                 eprintln!(
-                    "[unwalled fetch] chunk {start}-{end_inclusive} attempt {} failed: {e}",
+                    "[unwalled fetch] chunk {start}-{end_inclusive} attempt {} {last_err}, resuming",
                     attempt + 1
                 );
+            }
+            Err(e) => {
+                eprintln!(
+                    "[unwalled fetch] chunk {start}-{end_inclusive} attempt {} failed after {} bytes: {e}",
+                    attempt + 1,
+                    got.len()
+                );
                 last_err = e;
-                tokio::time::sleep(Duration::from_millis(300 * (attempt + 1))).await;
             }
         }
+        tokio::time::sleep(Duration::from_millis(300 * (attempt + 1))).await;
+    }
+    if !got.is_empty() {
+        eprintln!(
+            "[unwalled fetch] chunk {start}-{end_inclusive} returning {} partial bytes",
+            got.len()
+        );
+        return Ok((got, total, 206));
     }
     Err(last_err)
 }
 
+fn error_chain(e: &reqwest::Error) -> String {
+    use std::error::Error as _;
+    let mut out = format!("{e}");
+    let mut src = e.source();
+    while let Some(s) = src {
+        out.push_str(&format!(" <- {s}"));
+        src = s.source();
+    }
+    out
+}
+
+/// One ranged GET, streaming the body into `got` (append). Partial
+/// bytes stay in `got` even when this returns Err.
 async fn fetch_chunk_once(
     state: &AppState,
     audio: &ResolvedAudio,
     start: u64,
     end_inclusive: u64,
-) -> Result<(Vec<u8>, Option<u64>, u16), String> {
-    let resp = state
+    got: &mut Vec<u8>,
+) -> Result<(Option<u64>, u16), String> {
+    let mut resp = state
         .http
         .get(&audio.url)
         .header("Accept", "*/*")
-        // Never let reqwest negotiate gzip on media bytes: a
-        // content-encoded ranged body decodes to the wrong length
-        // and surfaces as "error decoding response body".
         .header("Accept-Encoding", "identity")
         .header("Range", format!("bytes={start}-{end_inclusive}"))
         .send()
         .await
-        .map_err(|e| format!("audio fetch failed: {e}"))?;
+        .map_err(|e| format!("audio fetch failed: {}", error_chain(&e)))?;
     let status = resp.status().as_u16();
     let total = resp
         .headers()
@@ -677,22 +747,32 @@ async fn fetch_chunk_once(
         .and_then(|v| v.parse::<u64>().ok())
         .or(audio.content_length);
     if status != 206 && status != 200 {
-        return Ok((Vec::new(), total, status));
+        return Ok((total, status));
     }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("audio read failed: {e}"))?;
-    let mut bytes = bytes.to_vec();
-    if status == 200 {
-        // Upstream ignored the Range header and sent from byte 0.
-        // Only usable for a chunk starting at 0, truncated to size.
-        if start > 0 {
-            return Ok((Vec::new(), total, status));
+    if status == 200 && start > 0 {
+        // Upstream ignored Range and sent from byte 0; unusable
+        // for a resumed/offset chunk.
+        return Err("audio upstream ignored Range header".to_string());
+    }
+    let encoding = resp
+        .headers()
+        .get(reqwest::header::CONTENT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("identity")
+        .to_string();
+    if encoding != "identity" {
+        eprintln!("[unwalled fetch] unexpected content-encoding: {encoding}");
+    }
+    loop {
+        match resp.chunk().await {
+            Ok(Some(bytes)) => got.extend_from_slice(&bytes),
+            Ok(None) => break,
+            Err(e) => {
+                return Err(format!("audio read failed: {}", error_chain(&e)));
+            }
         }
-        bytes.truncate((end_inclusive - start + 1) as usize);
     }
-    Ok((bytes, total, status))
+    Ok((total, status))
 }
 
 /* ------------------------------------------------------------------ */
@@ -1073,4 +1153,90 @@ pub async fn fetch_lyrics(
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Mock googlevideo that drops the connection mid-body on the
+    /// first request (declared Content-Length larger than bytes
+    /// sent), then serves ranges normally. fetch_chunk must resume
+    /// from the partial offset and return the exact bytes.
+    #[test]
+    fn fetch_chunk_resumes_after_mid_body_drop() {
+        let body: Vec<u8> = (0..600_000u32).map(|i| (i % 251) as u8).collect();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = body.clone();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits2 = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let served = served.clone();
+                let hit = hits2.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let range = req
+                        .lines()
+                        .find(|l| l.to_lowercase().starts_with("range:"))
+                        .and_then(|l| l.split('=').nth(1))
+                        .unwrap_or("0-")
+                        .trim()
+                        .to_string();
+                    let (start_s, end_s) = range.split_once('-').unwrap();
+                    let start: usize = start_s.parse().unwrap_or(0);
+                    let end: usize = end_s
+                        .parse()
+                        .unwrap_or(served.len() - 1)
+                        .min(served.len() - 1);
+                    let slice = &served[start..=end];
+                    let head = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
+                        slice.len(),
+                        start,
+                        end,
+                        served.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    if hit == 0 {
+                        // Drop after 100_000 bytes of a 256 KiB chunk.
+                        let _ = stream.write_all(&slice[..100_000]);
+                        let _ = stream.flush();
+                        return; // socket closes mid-body
+                    }
+                    let _ = stream.write_all(slice);
+                });
+            }
+        });
+        let state = AppState::new();
+        let audio = ResolvedAudio {
+            url: format!("http://127.0.0.1:{port}/audio"),
+            mime_type: "audio/mp4".into(),
+            extension: "m4a".into(),
+            itag: 140,
+            content_length: Some(body.len() as u64),
+        };
+        tauri::async_runtime::block_on(async {
+            let (bytes, total, status) =
+                fetch_chunk(&state, &audio, 0, CHUNK_BYTES - 1).await.unwrap();
+            assert_eq!(status, 206);
+            assert_eq!(total, Some(body.len() as u64));
+            assert_eq!(bytes, body[..CHUNK_BYTES as usize]);
+            assert!(hits.load(Ordering::SeqCst) >= 2, "must have resumed");
+            // Final partial chunk at EOF returns exact remainder.
+            let start = body.len() as u64 - 1000;
+            let (bytes, _, status) = fetch_chunk(&state, &audio, start, start + CHUNK_BYTES)
+                .await
+                .unwrap();
+            assert_eq!(status, 206);
+            assert_eq!(bytes, body[start as usize..]);
+        });
+    }
 }

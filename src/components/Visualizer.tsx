@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Activity } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { audioEngine } from '../services/audioEngine';
+import { isShellbeatsPlatform } from '../services/platform';
 
 export const Visualizer: React.FC = () => {
   const isVisualizerOpen = usePlayerStore((s) => s.isVisualizerOpen);
@@ -146,7 +147,7 @@ export const Visualizer: React.FC = () => {
               <Activity className="h-5 w-5 shrink-0 text-accent" />
               <div className="min-w-0">
                 <h2 className="font-display text-lg font-medium text-ink">visualizer</h2>
-                <p className="meta">frequency spectrum</p>
+                <p className="meta">{isShellbeatsPlatform() ? "not available with the shellbeats engine" : "frequency spectrum"}</p>
               </div>
             </div>
 
@@ -204,7 +205,7 @@ export const Visualizer: React.FC = () => {
 
           <div className="flex items-center justify-between gap-2">
             <span className="meta">status: {isPlaying ? 'playing' : 'paused'}</span>
-            <span className="meta hidden sm:inline">audio context running</span>
+            <span className="meta hidden sm:inline">{isShellbeatsPlatform() ? "shellbeats + mpv playback" : "audio context running"}</span>
           </div>
         </div>
       </div>

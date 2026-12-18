@@ -20,8 +20,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "time", "fs", "io-util"] }
 # rustls only: no OpenSSL system dependency on any CI runner.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip"] }
+# No gzip/brotli/deflate features: media bytes must never be
+# auto-decompressed (googlevideo sends identity anyway, verified
+# 2026-12-18: no content-encoding on itag 140 ranged reads).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 regex = "1"
-# Localhost stream server (primary playback transport; custom URI
-# schemes are fragile for HTML5 media in WebKitGTK).
+# Localhost stream server (Windows/Android playback transport; custom
+# URI schemes are fragile for HTML5 media in WebKitGTK). Linux plays
+# through the Shellbeats daemon instead and does not build this.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
 tiny_http = "0.12"

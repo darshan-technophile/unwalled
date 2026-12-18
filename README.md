@@ -6,7 +6,13 @@ Unwalled is a free music player for **Android, Windows, Linux and
 Raspberry Pi**. Search
 anything on YouTube and play it in full, with a real 5-band equalizer,
 lyrics that follow the song, and downloads that land on your device as
-actual `.m4a` files. No subscription, no ads, no account.
+actual files. No subscription, no ads, no account.
+
+On **Linux and Raspberry Pi**, Unwalled is a GUI around
+[Shellbeats](https://github.com/lalo-space/shellbeats) by lalo-space
+(GPL-3.0, source in [`shellbeats/`](shellbeats/README.md)): Shellbeats
+drives yt-dlp and mpv, Unwalled drives Shellbeats. Same library files
+as the Shellbeats terminal UI (`~/.shellbeats/`, `~/Music/shellbeats/`).
 
 Landing page with download buttons: https://unwalled.vercel.app
 
@@ -24,15 +30,17 @@ Landing page with download buttons: https://unwalled.vercel.app
 
 - **search and stream** — search YouTube or paste a YouTube link, play full
   tracks, browse trending on the home screen
-- **a real 5-band equalizer** — every track plays through one audio engine,
-  so the EQ and the visualizer process the actual sound, streamed or
-  downloaded
+- **a real 5-band equalizer** — on Linux/Pi the EQ is mpv audio filters
+  in the Shellbeats engine (the visualizer has no analyser feed there
+  and says so); elsewhere every track plays through one HTML5 audio
+  engine, so EQ and visualizer process the actual sound
 - **synced lyrics** — from [LRCLIB](https://lrclib.net), scrolling with the
   song; tap a line to jump to it. No match is reported honestly, never faked
-- **downloads are real files** — save any track as an honest `.m4a` file to
-  `~/Music/Unwalled` on desktop or app storage on Android, with real
-  progress and offline playback in the app. The file is yours to play
-  anywhere
+- **downloads are real files** — on Linux/Pi, Shellbeats saves `.mp3`
+  files to `~/Music/shellbeats/` (`Title_[videoid].mp3`, shared with the
+  Shellbeats TUI); on Windows `.m4a` to `~/Music/Unwalled`, on Android
+  app storage. Offline playback in the app either way; the file is
+  yours to play anywhere
 - **playlists, favorites, queue, history** — your library lives on your
   device, not in somebody else's cloud
 - **no ads, no account** — open the app, search, press play
@@ -100,16 +108,18 @@ Or the Debian package:
 sudo apt install ./Unwalled-linux-arm64.deb
 ```
 
-**No sound on Linux / Raspberry Pi?** Audio playback in the Linux app
-runs through GStreamer (WebKitGTK has no audio stack of its own). The
-`.deb` declares the plugin packages and apt pulls them in. Current
-AppImages bundle them. If an older AppImage prints `GStreamer element
-appsrc not found` / `autoaudiosink not found` and stays silent, either
-re-download the AppImage or switch to the `.deb` after installing:
+**Linux / Raspberry Pi engine:** playback, search and downloads run
+through Shellbeats + mpv + yt-dlp. The `.deb` declares the runtime
+packages (`mpv ffmpeg curl libncursesw6 libcurl4 libcjson1`) and apt
+pulls them in; Shellbeats manages its own yt-dlp copy in
+`~/.shellbeats/bin/`. For the AppImage, install them once:
 
 ```bash
-sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+sudo apt install mpv ffmpeg curl libncursesw6 libcurl4 libcjson1
 ```
+
+If playback fails, the banner shows the daemon's error and
+`~/.shellbeats/shellbeats.log` has the detail.
 
 A `Disabled hardware acceleration because GTK failed to initialize GL`
 warning on the Pi is harmless: rendering falls back to software.
@@ -121,17 +131,23 @@ native shell, one codebase for Android, Windows and Linux.
 
 The important part is where the audio comes from. Earlier versions streamed
 through a server, and YouTube blocks datacenter IPs, so playback from the
-cloud kept breaking. The app now resolves audio **on your own device**,
-straight from YouTube with
-[youtubei.js](https://github.com/LuanRT/YouTube.js), the way your browser
-would. No server in the middle means no server bill, nothing to charge you
-for, and playback that works from a normal home or mobile connection.
+cloud kept breaking. Audio is now resolved **on your own device**, the way
+your browser would: no server in the middle, no server bill, nothing to
+charge you for.
 
-Every track, streamed or downloaded, plays through one HTML5 audio engine.
-That single path is what makes the 5-band equalizer and the visualizer
-real instead of decorative. Downloads stream the same audio to a real
-`.m4a` file on disk (`~/Music/Unwalled` on desktop, app storage on
-Android) and play back from that file offline. Lyrics come from LRCLIB
+On Linux and Raspberry Pi the engine is
+[Shellbeats](https://github.com/lalo-space/shellbeats) by lalo-space
+(GPL-3.0): Unwalled spawns `shellbeats --daemon` (a small headless
+control-socket mode added in `shellbeats/daemon.patch`, offered
+upstream) and drives search, mpv playback, the yt-dlp download queue
+and playlists over it. State and files are Shellbeats' own
+(`~/.shellbeats/`, `~/Music/shellbeats/*.mp3`), shared with its
+terminal UI. The 5-band EQ maps to mpv `af` filters; the visualizer
+has no analyser feed from mpv and is labelled unavailable there.
+Windows keeps the previous native resolver + HTML5 audio engine
+(Shellbeats is Linux/macOS only; Windows' fate is still open), and
+Android is planned around youtubedl-android + libmpv with the same
+state formats. Lyrics come from LRCLIB
 with the title cleaned up first (official-video clutter, featuring credits
 and channel suffixes stripped), preferring a synced match near the track
 duration.
@@ -152,6 +168,15 @@ Prerequisites:
 - For Android additionally: Android Studio or the Android SDK + NDK, and
   the Rust Android targets (`rustup target add aarch64-linux-android` and
   friends). See https://tauri.app/start/prerequisites/#android
+
+On Linux, build the bundled Shellbeats engine first (see
+[`shellbeats/README.md`](shellbeats/README.md) for dependencies and
+license/source offer):
+
+```bash
+make -C shellbeats
+export UNWALLED_SHELLBEATS_BIN="$PWD/shellbeats/shellbeats"
+```
 
 ```bash
 git clone https://github.com/darshan-technophile/unwalled.git
@@ -186,7 +211,14 @@ serves now). The app itself does not need either.
 Made by **Darshan** — Instagram [@darsh.ml](https://www.instagram.com/darsh.ml/),
 GitHub [darshan-technophile](https://github.com/darshan-technophile).
 
+Linux/Raspberry Pi engine: [Shellbeats](https://github.com/lalo-space/shellbeats)
+by lalo-space, used as-is as a separate process (see
+[`shellbeats/README.md`](shellbeats/README.md)).
+
 ## license
 
-No license file yet, so default copyright applies: all rights reserved by
-Darshan. Ask before reusing the code.
+No license file yet for the Unwalled GUI code, so default copyright
+applies: all rights reserved by Darshan. Ask before reusing the code.
+The bundled Shellbeats engine in `shellbeats/` is GPL-3.0; its complete
+corresponding source (including `daemon.patch`) is in that directory,
+which is the source offer for the bundled binary.

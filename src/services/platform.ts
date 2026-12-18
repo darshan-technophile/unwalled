@@ -55,6 +55,80 @@ export function videoIdOf(track: Pick<Track, 'id' | 'sourceId'>): string {
   return track.sourceId || track.id.replace(/^yt_/, '');
 }
 
+/**
+ * Linux/Raspberry Pi Tauri builds play through the Shellbeats daemon
+ * (mpv + yt-dlp) instead of the HTML5 audio element. Android's UA also
+ * contains "Linux", hence the exclusion.
+ */
+export function isShellbeatsPlatform(): boolean {
+  if (!isTauri()) return false;
+  const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+  const ua = nav?.userAgent || '';
+  const platform =
+    (nav as { userAgentData?: { platform?: string } } | undefined)?.userAgentData
+      ?.platform ||
+    nav?.platform ||
+    '';
+  return /linux/i.test(platform + ua) && !/android/i.test(ua);
+}
+
+export interface ShellbeatsStatus {
+  ok: boolean;
+  has_track?: boolean;
+  current?: { video_id: string; title: string; playlist: string; local: boolean };
+  mpv_running?: boolean;
+  position?: number;
+  duration?: number;
+  paused?: boolean;
+  volume?: number;
+  muted?: boolean;
+  downloads?: { pending: number; active: number; completed: number; failed: number };
+  yt_blocked?: boolean;
+  ffmpeg_available?: boolean;
+  download_path?: string;
+}
+
+export async function sbPlay(track: Track): Promise<{ local: boolean }> {
+  return invoke('sb_play', {
+    videoId: videoIdOf(track),
+    title: track.title,
+    playlist: null,
+  });
+}
+
+export async function sbPause(paused?: boolean): Promise<void> {
+  await invoke('sb_pause', { paused: paused ?? null });
+}
+
+export async function sbResume(): Promise<void> {
+  await invoke('sb_resume');
+}
+
+export async function sbSeek(seconds: number, absolute = true): Promise<void> {
+  await invoke('sb_seek', { seconds, absolute });
+}
+
+export async function sbVolume(volume: number, isMuted: boolean): Promise<void> {
+  await invoke('sb_volume', { volume });
+  await invoke('sb_mute', { muted: isMuted });
+}
+
+export async function sbSetEq(bands: number[]): Promise<void> {
+  await invoke('sb_set_eq', { bands });
+}
+
+export async function sbStatus(): Promise<ShellbeatsStatus> {
+  return invoke<ShellbeatsStatus>('sb_status');
+}
+
+/** Daemon events: track-ended, downloads, status ticks. */
+export async function onShellbeatsEvent(
+  cb: (event: any) => void,
+): Promise<() => void> {
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<any>('shellbeats-event', (e) => cb(e.payload));
+}
+
 function isWindows(): boolean {
   const nav = typeof navigator !== 'undefined' ? navigator : undefined;
   const platform =
@@ -256,7 +330,7 @@ export async function downloadTrack(
       }
       return {
         fileName: fileNameOfPath(path),
-        mimeType: 'audio/mp4',
+        mimeType: path.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'audio/mp4',
         fileSizeBytes,
         localPath: path,
       };

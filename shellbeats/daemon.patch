@@ -1,0 +1,835 @@
+--- shellbeats-upstream/shellbeats.c	2026-12-18 11:16:36.031952942 +0000
++++ shellbeats-daemon/shellbeats.c	2026-12-18 11:44:44.624613011 +0000
+@@ -28,6 +28,7 @@
+ #include "youtube_playlist.h"
+ #include "surikata_sync.h"
+ #include "sb_exec.h"
++#include <cjson/cJSON.h>  // daemon mode control socket
+ 
+ #define MAX_RESULTS 150
+ #define DEFAULT_MAX_RESULTS 50
+@@ -4890,6 +4891,782 @@
+     free(new_path);
+ }
+ 
++
++// ============================================================================
++// Daemon mode: headless control socket for GUI frontends
++// ============================================================================
++// `shellbeats --daemon [--socket PATH]` runs shellbeats without the ncurses
++// UI and exposes its existing engine (yt-dlp search/downloads, mpv playback,
++// ~/.shellbeats state, ~/Music/shellbeats files) over a Unix socket using
++// newline-delimited JSON. One JSON object per line in each direction.
++//
++// Requests:  {"id": <any, echoed back>, "cmd": "<name>", ...args}
++// Responses: {"id": ..., "ok": true|false, "error": "...", ...result}
++// Events (unsolicited, no id): {"event": "track-ended"|"downloads"|"status", ...}
++//
++// Commands: ping, search{query,limit}, play{video_id,title,playlist},
++// play_local{path}, pause{paused}, resume, stop, seek{seconds,absolute},
++// volume{volume 0-100}, mute{muted}, set_eq{bands[5]}, queue_download
++// {video_id,title,playlist}, downloads, playlists, playlist_songs{playlist},
++// playlist_create{name}, playlist_add{playlist,video_id,title,duration},
++// status, subscribe, shutdown.
++//
++// Daemon mode never runs the Surikata version check or startup sync; sync
++// only happens through the existing opt-in paths. Everything else (state
++// formats, download naming, yt-dlp/mpv invocation) is the upstream code
++// unchanged. Socket path: --socket, else $SHELLBEATS_DAEMON_SOCKET, else
++// /tmp/shellbeats_daemon.sock. On startup one line is printed to stdout:
++// {"event":"ready","socket":"...","version":"..."}.
++
++static volatile sig_atomic_t daemon_stop = 0;
++static void daemon_signal_handler(int sig) { (void)sig; daemon_stop = 1; }
++
++static char daemon_cur_vid[32] = "";
++static char daemon_cur_title[512] = "";
++static char daemon_cur_playlist[256] = "";
++static bool daemon_cur_local = false;
++static bool daemon_has_track = false;
++static char daemon_end_reason[32] = "";
++
++// --- mpv IPC line queue -----------------------------------------------------
++// mpv_ipc_fd is non-blocking; responses and events arrive interleaved, so
++// complete lines are queued and consumers pick out what they need.
++#define DAEMON_MPV_MAX_LINES 128
++static char *daemon_mpv_lines[DAEMON_MPV_MAX_LINES];
++static int daemon_mpv_line_count = 0;
++static char daemon_mpv_partial[65536];
++static size_t daemon_mpv_partial_len = 0;
++static int daemon_mpv_req_id = 1000;
++
++static void daemon_mpv_queue_line(const char *line, size_t len) {
++    if (daemon_mpv_line_count >= DAEMON_MPV_MAX_LINES) {
++        free(daemon_mpv_lines[0]);
++        memmove(&daemon_mpv_lines[0], &daemon_mpv_lines[1],
++                (DAEMON_MPV_MAX_LINES - 1) * sizeof(char *));
++        daemon_mpv_line_count--;
++    }
++    char *copy = malloc(len + 1);
++    if (!copy) return;
++    memcpy(copy, line, len);
++    copy[len] = '\0';
++    daemon_mpv_lines[daemon_mpv_line_count++] = copy;
++}
++
++// Read whatever mpv has sent (waiting up to timeout_ms for the first chunk).
++static void daemon_mpv_pump(int timeout_ms) {
++    if (mpv_ipc_fd < 0) return;
++    struct pollfd pfd = {.fd = mpv_ipc_fd, .events = POLLIN};
++    if (poll(&pfd, 1, timeout_ms) <= 0) return;
++    char buf[8192];
++    ssize_t n;
++    while ((n = read(mpv_ipc_fd, buf, sizeof(buf))) > 0) {
++        for (ssize_t i = 0; i < n; i++) {
++            if (buf[i] == '\n') {
++                if (daemon_mpv_partial_len > 0)
++                    daemon_mpv_queue_line(daemon_mpv_partial, daemon_mpv_partial_len);
++                daemon_mpv_partial_len = 0;
++            } else if (daemon_mpv_partial_len < sizeof(daemon_mpv_partial) - 1) {
++                daemon_mpv_partial[daemon_mpv_partial_len++] = buf[i];
++            }
++        }
++    }
++    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK))
++        mpv_disconnect();
++}
++
++// Consume queued event lines; record genuine track end. Returns true once
++// per ended track.
++static bool daemon_mpv_process_events(AppState *st) {
++    bool ended = false;
++    int i = 0;
++    while (i < daemon_mpv_line_count) {
++        char *line = daemon_mpv_lines[i];
++        bool is_event = strstr(line, "\"event\"") != NULL;
++        if (!is_event) { i++; continue; }
++        if (strstr(line, "\"end-file\"") &&
++            (strstr(line, "\"reason\":\"eof\"") || strstr(line, "\"reason\":\"error\""))) {
++            bool is_error = strstr(line, "\"reason\":\"error\"") != NULL;
++            // Ignore false EOF during loading (same grace as the TUI).
++            if (is_error || time(NULL) - st->playback_started >= 3) {
++                snprintf(daemon_end_reason, sizeof(daemon_end_reason), "%s",
++                         is_error ? "error" : "eof");
++                ended = true;
++            }
++        }
++        free(line);
++        memmove(&daemon_mpv_lines[i], &daemon_mpv_lines[i + 1],
++                (daemon_mpv_line_count - i - 1) * sizeof(char *));
++        daemon_mpv_line_count--;
++    }
++    return ended;
++}
++
++// Synchronous get_property over the shared mpv IPC connection.
++// On success *out is a new cJSON value (caller deletes); false if mpv is
++// unreachable or the property is unavailable.
++static bool daemon_mpv_query(const char *property, cJSON **out) {
++    *out = NULL;
++    if (!mpv_connect()) return false;
++    int req = ++daemon_mpv_req_id;
++    char cmd[256];
++    snprintf(cmd, sizeof(cmd),
++             "{\"command\":[\"get_property\",\"%s\"],\"request_id\":%d}",
++             property, req);
++    mpv_send_command(cmd);
++    for (int waited = 0; waited < 2000; waited += 50) {
++        daemon_mpv_pump(50);
++        for (int i = 0; i < daemon_mpv_line_count; i++) {
++            cJSON *msg = cJSON_Parse(daemon_mpv_lines[i]);
++            if (!msg) continue;
++            cJSON *rid = cJSON_GetObjectItemCaseSensitive(msg, "request_id");
++            if (cJSON_IsNumber(rid) && (int)rid->valuedouble == req) {
++                cJSON *data = cJSON_GetObjectItemCaseSensitive(msg, "data");
++                cJSON *err = cJSON_GetObjectItemCaseSensitive(msg, "error");
++                bool ok = cJSON_IsString(err) && strcmp(err->valuestring, "success") == 0;
++                if (ok && data) *out = cJSON_Duplicate(data, 1);
++                cJSON_Delete(msg);
++                free(daemon_mpv_lines[i]);
++                memmove(&daemon_mpv_lines[i], &daemon_mpv_lines[i + 1],
++                        (daemon_mpv_line_count - i - 1) * sizeof(char *));
++                daemon_mpv_line_count--;
++                return ok && *out != NULL;
++            }
++            cJSON_Delete(msg);
++        }
++    }
++    return false;
++}
++
++static double daemon_mpv_number(const char *property, double fallback) {
++    cJSON *v = NULL;
++    if (!daemon_mpv_query(property, &v)) return fallback;
++    double d = cJSON_IsNumber(v) ? v->valuedouble : fallback;
++    cJSON_Delete(v);
++    return d;
++}
++
++static bool daemon_mpv_bool(const char *property, bool fallback) {
++    cJSON *v = NULL;
++    if (!daemon_mpv_query(property, &v)) return fallback;
++    bool b = cJSON_IsBool(v) ? cJSON_IsTrue(v) : fallback;
++    cJSON_Delete(v);
++    return b;
++}
++
++// --- clients ----------------------------------------------------------------
++#define DAEMON_MAX_CLIENTS 8
++typedef struct {
++    int fd;
++    char buf[65536];
++    size_t len;
++    bool subscribed;
++} DaemonClient;
++static DaemonClient daemon_clients[DAEMON_MAX_CLIENTS];
++
++static void daemon_send_json(int fd, cJSON *obj) {
++    char *text = cJSON_PrintUnformatted(obj);
++    if (!text) return;
++    size_t len = strlen(text);
++    size_t sent = 0;
++    while (sent < len) {
++        ssize_t n = write(fd, text + sent, len - sent);
++        if (n <= 0) break;
++        sent += (size_t)n;
++    }
++    if (write(fd, "\n", 1) < 0) { /* client gone; reaped by poll */ }
++    free(text);
++}
++
++static void daemon_broadcast(cJSON *obj, bool subscribed_only) {
++    for (int i = 0; i < DAEMON_MAX_CLIENTS; i++) {
++        if (daemon_clients[i].fd < 0) continue;
++        if (subscribed_only && !daemon_clients[i].subscribed) continue;
++        daemon_send_json(daemon_clients[i].fd, obj);
++    }
++}
++
++// --- helpers ----------------------------------------------------------------
++static const char *daemon_get_str(cJSON *req, const char *key) {
++    cJSON *v = cJSON_GetObjectItemCaseSensitive(req, key);
++    return cJSON_IsString(v) ? v->valuestring : NULL;
++}
++
++static double daemon_get_num(cJSON *req, const char *key, double fallback) {
++    cJSON *v = cJSON_GetObjectItemCaseSensitive(req, key);
++    return cJSON_IsNumber(v) ? v->valuedouble : fallback;
++}
++
++static int daemon_find_playlist(AppState *st, const char *name) {
++    if (!name) return -1;
++    for (int i = 0; i < st->playlist_count; i++)
++        if (st->playlists[i].name && strcasecmp(st->playlists[i].name, name) == 0)
++            return i;
++    return -1;
++}
++
++static void daemon_download_counts(AppState *st, int *pending, int *active,
++                                   int *completed, int *failed) {
++    *pending = *active = *completed = *failed = 0;
++    pthread_mutex_lock(&st->download_queue.mutex);
++    for (int i = 0; i < st->download_queue.count; i++) {
++        switch (st->download_queue.tasks[i].status) {
++            case DOWNLOAD_PENDING: (*pending)++; break;
++            case DOWNLOAD_ACTIVE: (*active)++; break;
++            case DOWNLOAD_COMPLETED: (*completed)++; break;
++            case DOWNLOAD_FAILED: (*failed)++; break;
++        }
++    }
++    pthread_mutex_unlock(&st->download_queue.mutex);
++}
++
++static cJSON *daemon_status_json(AppState *st) {
++    cJSON *res = cJSON_CreateObject();
++    cJSON_AddBoolToObject(res, "ok", 1);
++    cJSON_AddStringToObject(res, "version", SHELLBEATS_VERSION);
++    cJSON_AddBoolToObject(res, "has_track", daemon_has_track);
++    if (daemon_has_track) {
++        cJSON *cur = cJSON_CreateObject();
++        cJSON_AddStringToObject(cur, "video_id", daemon_cur_vid);
++        cJSON_AddStringToObject(cur, "title", daemon_cur_title);
++        cJSON_AddStringToObject(cur, "playlist", daemon_cur_playlist);
++        cJSON_AddBoolToObject(cur, "local", daemon_cur_local);
++        cJSON_AddItemToObject(res, "current", cur);
++    }
++    bool mpv_up = file_exists(IPC_SOCKET) && mpv_connect();
++    cJSON_AddBoolToObject(res, "mpv_running", mpv_up);
++    if (mpv_up && daemon_has_track) {
++        cJSON_AddNumberToObject(res, "position", daemon_mpv_number("time-pos", 0));
++        cJSON_AddNumberToObject(res, "duration", daemon_mpv_number("duration", 0));
++        cJSON_AddBoolToObject(res, "paused", daemon_mpv_bool("pause", st->paused));
++    } else {
++        cJSON_AddNumberToObject(res, "position", 0);
++        cJSON_AddNumberToObject(res, "duration", 0);
++        cJSON_AddBoolToObject(res, "paused", st->paused);
++    }
++    if (mpv_up) {
++        cJSON_AddNumberToObject(res, "volume", daemon_mpv_number("volume", 100));
++        cJSON_AddBoolToObject(res, "muted", daemon_mpv_bool("mute", false));
++    }
++    int p, a, c, f;
++    daemon_download_counts(st, &p, &a, &c, &f);
++    cJSON *dl = cJSON_CreateObject();
++    cJSON_AddNumberToObject(dl, "pending", p);
++    cJSON_AddNumberToObject(dl, "active", a);
++    cJSON_AddNumberToObject(dl, "completed", c);
++    cJSON_AddNumberToObject(dl, "failed", f);
++    cJSON_AddItemToObject(res, "downloads", dl);
++    cJSON_AddBoolToObject(res, "yt_blocked", st->yt_blocked);
++    cJSON_AddBoolToObject(res, "ffmpeg_available", st->ffmpeg_available);
++    cJSON_AddStringToObject(res, "download_path", st->config.download_path);
++    return res;
++}
++
++static cJSON *daemon_error(const char *msg) {
++    cJSON *res = cJSON_CreateObject();
++    cJSON_AddBoolToObject(res, "ok", 0);
++    cJSON_AddStringToObject(res, "error", msg);
++    return res;
++}
++
++static cJSON *daemon_ok(void) {
++    cJSON *res = cJSON_CreateObject();
++    cJSON_AddBoolToObject(res, "ok", 1);
++    return res;
++}
++
++// Local-file-preferred lookup: named playlist first, then download root,
++// then every playlist directory (same [video_id].mp3 naming as upstream).
++static bool daemon_find_local(AppState *st, const char *playlist,
++                              const char *video_id, char *out, size_t out_size) {
++    if (playlist && playlist[0] &&
++        get_local_file_path_for_song(st, playlist, video_id, out, out_size))
++        return true;
++    if (get_local_file_path_for_song(st, NULL, video_id, out, out_size))
++        return true;
++    for (int i = 0; i < st->playlist_count; i++) {
++        if (st->playlists[i].name &&
++            get_local_file_path_for_song(st, st->playlists[i].name, video_id,
++                                         out, out_size))
++            return true;
++    }
++    return false;
++}
++
++static cJSON *daemon_handle_command(AppState *st, DaemonClient *client,
++                                    cJSON *req) {
++    const char *cmd = daemon_get_str(req, "cmd");
++    if (!cmd) return daemon_error("missing cmd");
++
++    if (strcmp(cmd, "ping") == 0) {
++        cJSON *res = daemon_ok();
++        cJSON_AddStringToObject(res, "version", SHELLBEATS_VERSION);
++        cJSON_AddBoolToObject(res, "daemon", 1);
++        return res;
++    }
++    if (strcmp(cmd, "status") == 0) return daemon_status_json(st);
++    if (strcmp(cmd, "subscribe") == 0) {
++        client->subscribed = true;
++        return daemon_ok();
++    }
++    if (strcmp(cmd, "shutdown") == 0) {
++        daemon_stop = 1;
++        return daemon_ok();
++    }
++    if (strcmp(cmd, "search") == 0) {
++        const char *query = daemon_get_str(req, "query");
++        if (!query || !query[0]) return daemon_error("missing query");
++        int saved_max = st->config.max_results;
++        double limit = daemon_get_num(req, "limit", 0);
++        if (limit >= 1 && limit <= MAX_RESULTS)
++            st->config.max_results = (int)limit;
++        int count = run_search(st, query);
++        st->config.max_results = saved_max;
++        if (count < 0) return daemon_error("search failed to run yt-dlp");
++        cJSON *res = daemon_ok();
++        cJSON_AddBoolToObject(res, "yt_blocked", st->yt_blocked);
++        cJSON *arr = cJSON_CreateArray();
++        for (int i = 0; i < st->search_count; i++) {
++            cJSON *song = cJSON_CreateObject();
++            cJSON_AddStringToObject(song, "title",
++                                    st->search_results[i].title ? st->search_results[i].title : "");
++            cJSON_AddStringToObject(song, "video_id",
++                                    st->search_results[i].video_id ? st->search_results[i].video_id : "");
++            cJSON_AddStringToObject(song, "url",
++                                    st->search_results[i].url ? st->search_results[i].url : "");
++            cJSON_AddNumberToObject(song, "duration", st->search_results[i].duration);
++            cJSON_AddItemToArray(arr, song);
++        }
++        cJSON_AddItemToObject(res, "results", arr);
++        return res;
++    }
++    if (strcmp(cmd, "play") == 0) {
++        const char *vid = daemon_get_str(req, "video_id");
++        const char *title = daemon_get_str(req, "title");
++        const char *playlist = daemon_get_str(req, "playlist");
++        if (!is_valid_video_id(vid)) return daemon_error("invalid video_id");
++        char local_path[2048];
++        bool local = daemon_find_local(st, playlist, vid,
++                                       local_path, sizeof(local_path));
++        mpv_start_if_needed(st);
++        mpv_apply_cookie_options(st);
++        if (local) {
++            mpv_load_url(local_path);
++        } else {
++            char url[256];
++            snprintf(url, sizeof(url), "https://www.youtube.com/watch?v=%s", vid);
++            mpv_load_url(url);
++        }
++        snprintf(daemon_cur_vid, sizeof(daemon_cur_vid), "%s", vid);
++        snprintf(daemon_cur_title, sizeof(daemon_cur_title), "%s", title ? title : "");
++        snprintf(daemon_cur_playlist, sizeof(daemon_cur_playlist), "%s",
++                 playlist ? playlist : "");
++        daemon_cur_local = local;
++        daemon_has_track = true;
++        st->playing_index = -1;
++        st->playing_from_playlist = false;
++        st->paused = false;
++        st->playback_started = time(NULL);
++        cJSON *res = daemon_ok();
++        cJSON_AddBoolToObject(res, "local", local);
++        if (local) cJSON_AddStringToObject(res, "path", local_path);
++        return res;
++    }
++    if (strcmp(cmd, "play_local") == 0) {
++        const char *path = daemon_get_str(req, "path");
++        if (!path || !file_exists(path)) return daemon_error("file not found");
++        mpv_start_if_needed(st);
++        mpv_load_url(path);
++        daemon_cur_vid[0] = '\0';
++        snprintf(daemon_cur_title, sizeof(daemon_cur_title), "%s",
++                 daemon_get_str(req, "title") ? daemon_get_str(req, "title") : path);
++        daemon_cur_playlist[0] = '\0';
++        daemon_cur_local = true;
++        daemon_has_track = true;
++        st->paused = false;
++        st->playback_started = time(NULL);
++        return daemon_ok();
++    }
++    if (strcmp(cmd, "pause") == 0 || strcmp(cmd, "resume") == 0) {
++        bool want_pause = strcmp(cmd, "resume") == 0
++                              ? false
++                              : cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(req, "paused")) ||
++                                !cJSON_HasObjectItem(req, "paused");
++        // Bare "pause" toggles, matching the TUI spacebar.
++        if (strcmp(cmd, "pause") == 0 && !cJSON_HasObjectItem(req, "paused")) {
++            mpv_toggle_pause();
++            st->paused = !st->paused;
++        } else {
++            mpv_send_command(want_pause
++                                 ? "{\"command\":[\"set_property\",\"pause\",true]}"
++                                 : "{\"command\":[\"set_property\",\"pause\",false]}");
++            st->paused = want_pause;
++        }
++        cJSON *res = daemon_ok();
++        cJSON_AddBoolToObject(res, "paused", st->paused);
++        return res;
++    }
++    if (strcmp(cmd, "stop") == 0) {
++        mpv_stop_playback();
++        daemon_has_track = false;
++        st->paused = false;
++        return daemon_ok();
++    }
++    if (strcmp(cmd, "seek") == 0) {
++        double seconds = daemon_get_num(req, "seconds", 0);
++        bool absolute = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(req, "absolute"));
++        char mpv_cmd[160];
++        snprintf(mpv_cmd, sizeof(mpv_cmd),
++                 "{\"command\":[\"seek\",\"%.3f\",\"%s\"]}", seconds,
++                 absolute ? "absolute" : "relative");
++        mpv_send_command(mpv_cmd);
++        return daemon_ok();
++    }
++    if (strcmp(cmd, "volume") == 0) {
++        double vol = daemon_get_num(req, "volume", -1);
++        if (vol < 0 || vol > 130) return daemon_error("volume must be 0-130");
++        char mpv_cmd[160];
++        snprintf(mpv_cmd, sizeof(mpv_cmd),
++                 "{\"command\":[\"set_property\",\"volume\",%.2f]}", vol);
++        mpv_start_if_needed(st);
++        mpv_send_command(mpv_cmd);
++        return daemon_ok();
++    }
++    if (strcmp(cmd, "mute") == 0) {
++        bool muted = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(req, "muted"));
++        mpv_send_command(muted ? "{\"command\":[\"set_property\",\"mute\",true]}"
++                               : "{\"command\":[\"set_property\",\"mute\",false]}");
++        return daemon_ok();
++    }
++    if (strcmp(cmd, "set_eq") == 0) {
++        // 5 bands at the GUI's frequencies, via mpv's lavfi equalizer chain.
++        static const int freqs[5] = {60, 230, 910, 3600, 14000};
++        cJSON *bands = cJSON_GetObjectItemCaseSensitive(req, "bands");
++        if (!cJSON_IsArray(bands) || cJSON_GetArraySize(bands) != 5)
++            return daemon_error("bands must be an array of 5 gains (dB)");
++        bool flat = true;
++        for (int i = 0; i < 5; i++) {
++            cJSON *b = cJSON_GetArrayItem(bands, i);
++            if (!cJSON_IsNumber(b) || b->valuedouble < -24 || b->valuedouble > 24)
++                return daemon_error("band gains must be numbers in [-24, 24]");
++            if (b->valuedouble != 0) flat = false;
++        }
++        mpv_start_if_needed(st);
++        if (flat) {
++            mpv_send_command("{\"command\":[\"set_property\",\"af\",\"\"]}");
++            return daemon_ok();
++        }
++        char af[1024];
++        size_t pos = (size_t)snprintf(af, sizeof(af), "lavfi=[");
++        for (int i = 0; i < 5; i++) {
++            double gain = cJSON_GetArrayItem(bands, i)->valuedouble;
++            pos += (size_t)snprintf(af + pos, sizeof(af) - pos,
++                                    "%sequalizer=f=%d:width_type=o:width=1:g=%.2f",
++                                    i ? "," : "", freqs[i], gain);
++        }
++        snprintf(af + pos, sizeof(af) - pos, "]");
++        cJSON *mpv_req = cJSON_CreateObject();
++        cJSON *arr = cJSON_CreateArray();
++        cJSON_AddItemToArray(arr, cJSON_CreateString("set_property"));
++        cJSON_AddItemToArray(arr, cJSON_CreateString("af"));
++        cJSON_AddItemToArray(arr, cJSON_CreateString(af));
++        cJSON_AddItemToObject(mpv_req, "command", arr);
++        char *text = cJSON_PrintUnformatted(mpv_req);
++        if (text) { mpv_send_command(text); free(text); }
++        cJSON_Delete(mpv_req);
++        return daemon_ok();
++    }
++    if (strcmp(cmd, "queue_download") == 0) {
++        const char *vid = daemon_get_str(req, "video_id");
++        const char *title = daemon_get_str(req, "title");
++        const char *playlist = daemon_get_str(req, "playlist");
++        if (!is_valid_video_id(vid)) return daemon_error("invalid video_id");
++        int rc = add_to_download_queue(st, vid, title ? title : "Unknown",
++                                       playlist ? playlist : "");
++        if (rc < 0)
++            return daemon_error(st->ffmpeg_available
++                                    ? "download queue full or rejected"
++                                    : "ffmpeg/ffprobe not found - required for downloads");
++        char filename[512];
++        sanitize_title_for_filename(title ? title : "Unknown", vid,
++                                    filename, sizeof(filename));
++        cJSON *res = daemon_ok();
++        cJSON_AddBoolToObject(res, "queued", rc == 1);
++        cJSON_AddBoolToObject(res, "already_present", rc == 0);
++        cJSON_AddStringToObject(res, "filename", filename);
++        cJSON_AddStringToObject(res, "download_path", st->config.download_path);
++        return res;
++    }
++    if (strcmp(cmd, "downloads") == 0) {
++        cJSON *res = daemon_ok();
++        cJSON *arr = cJSON_CreateArray();
++        pthread_mutex_lock(&st->download_queue.mutex);
++        for (int i = 0; i < st->download_queue.count; i++) {
++            DownloadTask *t = &st->download_queue.tasks[i];
++            cJSON *task = cJSON_CreateObject();
++            cJSON_AddStringToObject(task, "video_id", t->video_id);
++            cJSON_AddStringToObject(task, "title", t->title);
++            cJSON_AddStringToObject(task, "filename", t->sanitized_filename);
++            cJSON_AddStringToObject(task, "playlist", t->playlist_name);
++            const char *status = t->status == DOWNLOAD_PENDING ? "pending"
++                                 : t->status == DOWNLOAD_ACTIVE ? "active"
++                                 : t->status == DOWNLOAD_COMPLETED ? "completed"
++                                                                    : "failed";
++            cJSON_AddStringToObject(task, "status", status);
++            cJSON_AddItemToArray(arr, task);
++        }
++        pthread_mutex_unlock(&st->download_queue.mutex);
++        cJSON_AddItemToObject(res, "tasks", arr);
++        return res;
++    }
++    if (strcmp(cmd, "playlists") == 0) {
++        cJSON *res = daemon_ok();
++        cJSON *arr = cJSON_CreateArray();
++        for (int i = 0; i < st->playlist_count; i++) {
++            cJSON *pl = cJSON_CreateObject();
++            cJSON_AddStringToObject(pl, "name", st->playlists[i].name ? st->playlists[i].name : "");
++            cJSON_AddStringToObject(pl, "filename", st->playlists[i].filename ? st->playlists[i].filename : "");
++            cJSON_AddNumberToObject(pl, "count", st->playlists[i].count);
++            cJSON_AddStringToObject(pl, "type",
++                                    st->playlists[i].is_youtube_playlist ? "youtube" : "local");
++            cJSON_AddItemToArray(arr, pl);
++        }
++        cJSON_AddItemToObject(res, "playlists", arr);
++        return res;
++    }
++    if (strcmp(cmd, "playlist_songs") == 0) {
++        int idx = daemon_find_playlist(st, daemon_get_str(req, "playlist"));
++        if (idx < 0) return daemon_error("playlist not found");
++        cJSON *res = daemon_ok();
++        cJSON *arr = cJSON_CreateArray();
++        Playlist *pl = &st->playlists[idx];
++        for (int i = 0; i < pl->count; i++) {
++            cJSON *song = cJSON_CreateObject();
++            cJSON_AddStringToObject(song, "title", pl->items[i].title ? pl->items[i].title : "");
++            cJSON_AddStringToObject(song, "video_id", pl->items[i].video_id ? pl->items[i].video_id : "");
++            cJSON_AddNumberToObject(song, "duration", pl->items[i].duration);
++            char local_path[2048];
++            bool local = daemon_find_local(st, pl->name, pl->items[i].video_id,
++                                           local_path, sizeof(local_path));
++            cJSON_AddBoolToObject(song, "downloaded", local);
++            if (local) cJSON_AddStringToObject(song, "path", local_path);
++            cJSON_AddItemToArray(arr, song);
++        }
++        cJSON_AddItemToObject(res, "songs", arr);
++        return res;
++    }
++    if (strcmp(cmd, "playlist_create") == 0) {
++        const char *name = daemon_get_str(req, "name");
++        if (!name || !name[0]) return daemon_error("missing name");
++        int idx = create_playlist(st, name, false);
++        if (idx == -2) {
++            cJSON *res = daemon_ok();
++            cJSON_AddBoolToObject(res, "created", 0);
++            cJSON_AddBoolToObject(res, "already_exists", 1);
++            return res;
++        }
++        if (idx < 0) return daemon_error("could not create playlist");
++        cJSON *res = daemon_ok();
++        cJSON_AddBoolToObject(res, "created", 1);
++        return res;
++    }
++    if (strcmp(cmd, "playlist_add") == 0) {
++        const char *name = daemon_get_str(req, "playlist");
++        const char *vid = daemon_get_str(req, "video_id");
++        const char *title = daemon_get_str(req, "title");
++        if (!name || !name[0]) return daemon_error("missing playlist");
++        if (!is_valid_video_id(vid)) return daemon_error("invalid video_id");
++        int idx = daemon_find_playlist(st, name);
++        if (idx < 0) idx = create_playlist(st, name, false);
++        if (idx < 0) return daemon_error("could not create playlist");
++        Song song = {0};
++        song.title = (char *)(title ? title : "Unknown");
++        song.video_id = (char *)vid;
++        song.duration = (int)daemon_get_num(req, "duration", 0);
++        // Upstream behaviour: adding also queues the download (and syncs
++        // if the user opted into Surikata).
++        bool added = add_song_to_playlist(st, idx, &song);
++        cJSON *res = daemon_ok();
++        cJSON_AddBoolToObject(res, "added", added);
++        cJSON_AddBoolToObject(res, "already_present", !added);
++        return res;
++    }
++    return daemon_error("unknown cmd");
++}
++
++static int daemon_run(AppState *st, const char *socket_path) {
++    for (int i = 0; i < DAEMON_MAX_CLIENTS; i++) daemon_clients[i].fd = -1;
++    for (int i = 0; i < st->playlist_count; i++) load_playlist_songs(st, i);
++
++    int listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
++    if (listen_fd < 0) {
++        fprintf(stderr, "daemon: socket() failed: %s\n", strerror(errno));
++        return 1;
++    }
++    struct sockaddr_un addr;
++    memset(&addr, 0, sizeof(addr));
++    addr.sun_family = AF_UNIX;
++    if (strlen(socket_path) >= sizeof(addr.sun_path)) {
++        fprintf(stderr, "daemon: socket path too long: %s\n", socket_path);
++        close(listen_fd);
++        return 1;
++    }
++    strncpy(addr.sun_path, socket_path, sizeof(addr.sun_path) - 1);
++    unlink(socket_path);
++    if (bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
++        listen(listen_fd, 8) != 0) {
++        fprintf(stderr, "daemon: bind/listen %s failed: %s\n",
++                socket_path, strerror(errno));
++        close(listen_fd);
++        return 1;
++    }
++    chmod(socket_path, 0600);
++
++    signal(SIGTERM, daemon_signal_handler);
++    signal(SIGINT, daemon_signal_handler);
++    signal(SIGPIPE, SIG_IGN);
++
++    printf("{\"event\":\"ready\",\"socket\":\"%s\",\"version\":\"%s\"}\n",
++           socket_path, SHELLBEATS_VERSION);
++    fflush(stdout);
++    sb_log("[DAEMON] listening on %s", socket_path);
++
++    int last_pending = -1, last_active = -1, last_completed = -1, last_failed = -1;
++    time_t last_status_tick = 0;
++
++    while (!daemon_stop) {
++        struct pollfd pfds[2 + DAEMON_MAX_CLIENTS];
++        pfds[0].fd = listen_fd;
++        pfds[0].events = POLLIN;
++        pfds[0].revents = 0;
++        pfds[1].fd = mpv_ipc_fd;
++        pfds[1].events = POLLIN;
++        pfds[1].revents = 0;
++        for (int i = 0; i < DAEMON_MAX_CLIENTS; i++) {
++            pfds[2 + i].fd = daemon_clients[i].fd;
++            pfds[2 + i].events = POLLIN;
++            pfds[2 + i].revents = 0;
++        }
++        int ready = poll(pfds, 2 + DAEMON_MAX_CLIENTS, 250);
++        if (ready < 0 && errno != EINTR) break;
++
++        if (pfds[0].revents & POLLIN) {
++            int fd = accept(listen_fd, NULL, NULL);
++            if (fd >= 0) {
++                bool placed = false;
++                for (int i = 0; i < DAEMON_MAX_CLIENTS; i++) {
++                    if (daemon_clients[i].fd < 0) {
++                        daemon_clients[i].fd = fd;
++                        daemon_clients[i].len = 0;
++                        daemon_clients[i].subscribed = false;
++                        placed = true;
++                        break;
++                    }
++                }
++                if (!placed) close(fd);
++            }
++        }
++
++        if (mpv_ipc_fd >= 0 && (pfds[1].revents & POLLIN)) {
++            daemon_mpv_pump(0);
++        }
++        if (daemon_mpv_process_events(st) && daemon_has_track) {
++            cJSON *ev = cJSON_CreateObject();
++            cJSON_AddStringToObject(ev, "event", "track-ended");
++            cJSON_AddStringToObject(ev, "video_id", daemon_cur_vid);
++            cJSON_AddStringToObject(ev, "title", daemon_cur_title);
++            cJSON_AddStringToObject(ev, "reason", daemon_end_reason);
++            daemon_broadcast(ev, false);
++            cJSON_Delete(ev);
++            daemon_has_track = false;
++            st->paused = false;
++        }
++
++        for (int i = 0; i < DAEMON_MAX_CLIENTS; i++) {
++            DaemonClient *client = &daemon_clients[i];
++            if (client->fd < 0 || !(pfds[2 + i].revents & (POLLIN | POLLHUP | POLLERR)))
++                continue;
++            ssize_t n = read(client->fd, client->buf + client->len,
++                             sizeof(client->buf) - client->len - 1);
++            if (n <= 0) {
++                close(client->fd);
++                client->fd = -1;
++                client->len = 0;
++                continue;
++            }
++            client->len += (size_t)n;
++            client->buf[client->len] = '\0';
++            char *start = client->buf;
++            char *newline;
++            while ((newline = strchr(start, '\n')) != NULL) {
++                *newline = '\0';
++                if (start[0]) {
++                    cJSON *req = cJSON_Parse(start);
++                    cJSON *res;
++                    if (!req) {
++                        res = daemon_error("invalid JSON");
++                    } else {
++                        res = daemon_handle_command(st, client, req);
++                        cJSON *id = cJSON_GetObjectItemCaseSensitive(req, "id");
++                        if (id) cJSON_AddItemToObject(res, "id", cJSON_Duplicate(id, 1));
++                        cJSON_Delete(req);
++                    }
++                    daemon_send_json(client->fd, res);
++                    cJSON_Delete(res);
++                }
++                start = newline + 1;
++            }
++            size_t remaining = client->len - (size_t)(start - client->buf);
++            memmove(client->buf, start, remaining);
++            client->len = remaining;
++            if (client->len >= sizeof(client->buf) - 1) {
++                // Oversized line: drop the client rather than guess.
++                close(client->fd);
++                client->fd = -1;
++                client->len = 0;
++            }
++        }
++
++        int p, a, c, f;
++        daemon_download_counts(st, &p, &a, &c, &f);
++        if (p != last_pending || a != last_active || c != last_completed ||
++            f != last_failed) {
++            if (last_pending >= 0) {
++                cJSON *ev = cJSON_CreateObject();
++                cJSON_AddStringToObject(ev, "event", "downloads");
++                cJSON_AddNumberToObject(ev, "pending", p);
++                cJSON_AddNumberToObject(ev, "active", a);
++                cJSON_AddNumberToObject(ev, "completed", c);
++                cJSON_AddNumberToObject(ev, "failed", f);
++                daemon_broadcast(ev, false);
++                cJSON_Delete(ev);
++            }
++            last_pending = p; last_active = a; last_completed = c; last_failed = f;
++        }
++
++        time_t now = time(NULL);
++        if (now != last_status_tick) {
++            last_status_tick = now;
++            bool any_subscribed = false;
++            for (int i = 0; i < DAEMON_MAX_CLIENTS; i++)
++                if (daemon_clients[i].fd >= 0 && daemon_clients[i].subscribed)
++                    any_subscribed = true;
++            if (any_subscribed) {
++                cJSON *ev = daemon_status_json(st);
++                cJSON_AddStringToObject(ev, "event", "status");
++                daemon_broadcast(ev, true);
++                cJSON_Delete(ev);
++            }
++        }
++    }
++
++    for (int i = 0; i < DAEMON_MAX_CLIENTS; i++)
++        if (daemon_clients[i].fd >= 0) close(daemon_clients[i].fd);
++    close(listen_fd);
++    unlink(socket_path);
++    sb_log("[DAEMON] exiting");
++    return 0;
++}
++
+ int main(int argc, char *argv[]) {
+     setlocale(LC_ALL, "");
+ 
+@@ -4958,6 +5735,41 @@
+         return 0;
+     }
+ 
++    // Daemon mode: headless control socket for GUI frontends. Skips the
++    // Surikata version check/startup sync and ncurses entirely.
++    {
++        bool daemon_mode = false;
++        const char *daemon_socket = getenv("SHELLBEATS_DAEMON_SOCKET");
++        if (!daemon_socket || !daemon_socket[0])
++            daemon_socket = "/tmp/shellbeats_daemon.sock";
++        for (int i = 1; i < argc; i++) {
++            if (strcmp(argv[i], "--daemon") == 0) {
++                daemon_mode = true;
++            } else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
++                daemon_socket = argv[++i];
++            }
++        }
++        if (daemon_mode) {
++            char dep_err[512] = "";
++            check_dependencies(&st, dep_err, sizeof(dep_err));
++            if (dep_err[0]) sb_log("[DAEMON] dependency note: %s", dep_err);
++            load_download_queue(&st);
++            start_download_thread(&st);
++            start_ytdlp_update(&st);
++            start_deno_install(&st);
++            int rc = daemon_run(&st, daemon_socket);
++            stop_download_thread(&st);
++            stop_ytdlp_update(&st);
++            stop_deno_install(&st);
++            mpv_quit();
++            free_search_results(&st);
++            free_all_playlists(&st);
++            pthread_mutex_destroy(&st.download_queue.mutex);
++            if (g_log_file) { fclose(g_log_file); g_log_file = NULL; }
++            return rc;
++        }
++    }
++
+     // Version check (public, no auth needed — always runs)
+     {
+         sb_sync_init();

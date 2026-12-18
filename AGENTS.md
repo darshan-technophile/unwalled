@@ -81,3 +81,44 @@ npm run lint         # tsc --noEmit
   Downloads: fetch_chunk sends Accept-Encoding: identity (never gzip
   media bytes) and retries each chunk 3x; download_track retries once
   with a fresh resolve and verifies exact final size.
+
+## Shellbeats engine (Linux/Pi, 2026-12-18)
+- DS pivot: Unwalled is a GUI around Shellbeats (lalo-space/shellbeats
+  v0.8.0, GPL-3.0) used as-is, not a reimplementation. Custom Rust
+  Innertube resolver/localhost stream/download path is NOT used on
+  Linux (protocol.rs cfg'd out there); Windows/Android keep it for now.
+  Windows has no Shellbeats build (Linux/macOS only) — fate open.
+  Android plan: youtubedl-android + libmpv, same JSON formats
+  (~/workspace/unwalled/shellbeats-android-plan.md).
+- `shellbeats/` in repo = upstream source + `daemon.patch` (only
+  shellbeats.c differs): `--daemon [--socket PATH]` headless mode,
+  newline-JSON Unix socket (ping/search/play/play_local/pause/resume/
+  stop/seek/volume/mute/set_eq/queue_download/downloads/playlists/
+  playlist_songs/playlist_create/playlist_add/status/subscribe/
+  shutdown; events track-ended/downloads/status). Surikata version
+  check + startup sync are gated off in daemon mode. State/formats
+  unchanged: ~/.shellbeats JSON, ~/Music/shellbeats/[Playlist/]
+  Title_[videoid].mp3, local-file-preferred playback, playlist_add
+  auto-queues download (upstream behaviour).
+- Smoke gate passed 2026-12-18 (VM + debian:bookworm container):
+  build clean; search/play/seek/pause/resume via mpv IPC; queued
+  download via real TUI -> mp3; local playback. Daemon socket test
+  passed same list + EQ/volume/playlist/subscribe/shutdown.
+- Rust: src-tauri/src/shellbeats.rs spawns/connects daemon
+  (UNWALLED_SHELLBEATS_BIN, exe dir, resource dir, PATH; socket
+  UNWALLED_SHELLBEATS_SOCKET / XDG_RUNTIME_DIR), reader thread routes
+  responses by id and re-emits events as `shellbeats-event`.
+  commands.rs routes Linux search/trending (search "trending music
+  hits"; yt-dlp has no trending extractor)/download (queue + poll,
+  indeterminate progress)/list (recursive)/delete/downloads_dir to
+  Shellbeats; sb_* commands forward playback. Frontend:
+  isShellbeatsPlatform() in platform.ts; audioEngine daemon mode polls
+  sb_status 500ms, track-ended event advances queue; EQ = mpv af
+  lavfi equalizer chain; visualizer has no analyser on Linux and is
+  labelled unavailable (no fake data).
+- Pi runtime deps: mpv ffmpeg curl libncursesw6 libcurl4 libcjson1
+  (deb Depends declares them; build deps libncurses-dev
+  libcurl4-openssl-dev libcjson-dev). Shellbeats self-manages yt-dlp
+  in ~/.shellbeats/bin. CI must build shellbeats/ and bundle the
+  binary next to the app / as resource — workflow file change is
+  DS-paste only (Muse GitHub App has no workflows permission).

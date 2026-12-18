@@ -12,10 +12,32 @@
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { downloadStore } from './downloadStore';
-import { isTauri, localFileUrl, streamUrlFor, tauriStreamUrl } from './platform';
+import {
+  isShellbeatsPlatform,
+  isTauri,
+  localFileUrl,
+  onShellbeatsEvent,
+  sbPause,
+  sbPlay,
+  sbResume,
+  sbSeek,
+  sbSetEq,
+  sbStatus,
+  sbVolume,
+  streamUrlFor,
+  tauriStreamUrl,
+} from './platform';
 import type { Track } from '../types/nuclear';
 
 class AudioEngine {
+  // Linux/Raspberry Pi: playback is Shellbeats (mpv) via its daemon
+  // socket, not an HTML5 element. EQ maps to mpv af filters; there is
+  // no analyser feed, so the visualizer honestly shows nothing there.
+  private sbMode = isShellbeatsPlatform();
+  private sbPoll: ReturnType<typeof setInterval> | null = null;
+  private sbPosition = 0;
+  private sbHasTrack = false;
+
   private audio: HTMLAudioElement | null = null;
   private audioCtx: AudioContext | null = null;
   private sourceNode: MediaElementAudioSourceNode | null = null;
@@ -27,6 +49,19 @@ class AudioEngine {
   private currentSrcKey = '';
 
   public init() {
+    if (this.sbMode) {
+      void onShellbeatsEvent((event) => {
+        if (event?.event !== 'track-ended') return;
+        this.sbHasTrack = false;
+        const state = usePlayerStore.getState();
+        if (state.repeatMode === 'one' && state.currentTrack) {
+          void this.playTrack(state.currentTrack);
+          return;
+        }
+        state.nextTrack();
+      }).catch(() => {});
+      return;
+    }
     if (this.audio) return;
     this.audio = new Audio();
     this.audio.preload = 'auto';
@@ -75,6 +110,56 @@ class AudioEngine {
     });
   }
 
+  private sbStartPolling() {
+    if (this.sbPoll) return;
+    this.sbPoll = setInterval(() => {
+      void sbStatus()
+        .then((st) => {
+          const state = usePlayerStore.getState();
+          if (!state.currentTrack) return;
+          if (typeof st.position === 'number') {
+            this.sbPosition = st.position;
+            state.setCurrentTime(st.position);
+          }
+          if (st.duration && st.duration > 0) state.setDuration(st.duration);
+          if ((st.position ?? 0) > 0 || (st.duration ?? 0) > 0) {
+            state.setIsBuffering(false);
+          }
+          if (st.has_track === false && this.sbHasTrack) {
+            // Daemon lost the track without an end event we caught.
+            this.sbHasTrack = false;
+          }
+        })
+        .catch(() => {});
+    }, 500);
+  }
+
+  private async sbPlayTrack(track: Track) {
+    const token = ++this.playToken;
+    const state = usePlayerStore.getState();
+    state.setPlaybackError(null);
+    state.setIsBuffering(true);
+    useLibraryStore.getState().addToHistory(track);
+    try {
+      await sbPlay(track);
+      if (token !== this.playToken) return;
+      this.sbHasTrack = true;
+      this.sbPosition = 0;
+      const { volume, isMuted, eqBands } = usePlayerStore.getState();
+      await sbVolume(volume, isMuted).catch(() => {});
+      await sbSetEq([...eqBands]).catch(() => {});
+      this.sbStartPolling();
+    } catch (err: any) {
+      if (token !== this.playToken) return;
+      const current = usePlayerStore.getState();
+      current.setIsBuffering(false);
+      current.setPlaybackError(
+        `shellbeats could not play this track: ${err?.message || err}`,
+      );
+      current.pause();
+    }
+  }
+
   private ensureWebAudio() {
     if (this.isInitialized) {
       if (this.audioCtx?.state === 'suspended') this.audioCtx.resume().catch(() => {});
@@ -115,10 +200,20 @@ class AudioEngine {
   }
 
   public setVolume(volume: number, isMuted: boolean) {
+    if (this.sbMode) {
+      void sbVolume(volume, isMuted).catch(() => {});
+      return;
+    }
     if (this.audio) this.audio.volume = isMuted ? 0 : Math.max(0, Math.min(1, volume));
   }
 
   public seek(seconds: number) {
+    if (this.sbMode) {
+      if (!Number.isFinite(seconds)) return;
+      this.sbPosition = Math.max(0, seconds);
+      void sbSeek(Math.max(0, seconds), true).catch(() => {});
+      return;
+    }
     if (!this.audio || !Number.isFinite(seconds)) return;
     const target = Math.max(0, seconds);
     const seekable = this.audio.seekable;
@@ -174,6 +269,10 @@ class AudioEngine {
 
   public async playTrack(track: Track) {
     this.init();
+    if (this.sbMode) {
+      await this.sbPlayTrack(track);
+      return;
+    }
     if (!this.audio) return;
     const token = ++this.playToken;
     const state = usePlayerStore.getState();
@@ -253,11 +352,25 @@ class AudioEngine {
   }
 
   public pause() {
+    if (this.sbMode) {
+      void sbPause(true).catch(() => {});
+      return;
+    }
     this.audio?.pause();
   }
 
   public async resume() {
     this.init();
+    if (this.sbMode) {
+      const state = usePlayerStore.getState();
+      if (!this.sbHasTrack && state.currentTrack) {
+        await this.sbPlayTrack(state.currentTrack);
+        return;
+      }
+      await sbResume().catch(() => {});
+      this.sbStartPolling();
+      return;
+    }
     if (!this.audio) return;
     const state = usePlayerStore.getState();
     if (!this.audio.src && state.currentTrack) {
@@ -276,6 +389,10 @@ class AudioEngine {
   }
 
   public updateEqGains(gains: [number, number, number, number, number]) {
+    if (this.sbMode) {
+      void sbSetEq([...gains]).catch(() => {});
+      return;
+    }
     this.init();
     this.ensureWebAudio();
     gains.forEach((gain, i) => {
@@ -295,10 +412,12 @@ class AudioEngine {
   }
 
   public getCurrentTime(): number {
+    if (this.sbMode) return this.sbPosition;
     return this.audio?.currentTime || 0;
   }
 
   public isWebAudioReady(): boolean {
+    if (this.sbMode) return false; // mpv af EQ, no Web Audio graph
     return this.isInitialized && this.eqFilters.length === 5;
   }
 
