@@ -86,8 +86,7 @@ npm run lint         # tsc --noEmit
 - DS pivot: Unwalled is a GUI around Shellbeats (lalo-space/shellbeats
   v0.8.0, GPL-3.0) used as-is, not a reimplementation. Custom Rust
   Innertube resolver/localhost stream/download path is NOT used on
-  Linux (protocol.rs cfg'd out there), except trending metadata
-  (below). DS confirmed Pi plays/downloads 2026-12-18 and dropped
+  Linux (protocol.rs cfg'd out there). DS confirmed Pi plays/downloads 2026-12-18 and dropped
   Windows/Android: Linux-only (x86_64 + Pi arm64) for now, since
   Shellbeats is Linux/macOS only. Release workflow, README and
   landing are Linux-only; old Windows release assets are not updated.
@@ -110,23 +109,13 @@ npm run lint         # tsc --noEmit
   (UNWALLED_SHELLBEATS_BIN, exe dir, resource dir, PATH; socket
   UNWALLED_SHELLBEATS_SOCKET / XDG_RUNTIME_DIR), reader thread routes
   responses by id and re-emits events as `shellbeats-event`.
-  commands.rs routes Linux search/download (queue + poll,
+  commands.rs routes Linux search/trending (daemon search "trending music hits"; DS confirmed it works on Pi 2026-12-18, do not change)/download (queue + poll,
   indeterminate progress)/list (recursive)/delete/downloads_dir to
   Shellbeats; sb_* commands forward playback. Frontend:
   isShellbeatsPlatform() in platform.ts; audioEngine daemon mode polls
   sb_status 500ms, track-ended event advances queue; EQ = mpv af
   lavfi equalizer chain; visualizer has no analyser on Linux and is
   labelled unavailable (no fake data).
-- Trending on Linux (2026-12-18, DS: "get the trending from how you
-  did previously"): metadata only via the previous Innertube method
-  (youtube::trending_tracks, WEB search "trending music" — real
-  artist channel/duration/thumbnail/views); playback/downloads
-  still Shellbeats by video id. On Innertube error/empty it falls
-  back to daemon search "trending music hits", logged to stderr
-  (`[unwalled trending]`). A real charts feed was probed first:
-  WEB browse FEtrending/FEmusic_charts = 400; WEB_REMIX
-  FEmusic_charts returns albums/artists/podcasts shelves with zero
-  playable tracks, so no charts feed is used.
 - Pi runtime deps: mpv ffmpeg curl libncursesw6 libcurl4 libcjson1
   (deb Depends declares them; build deps libncurses-dev
   libcurl4-openssl-dev libcjson-dev). Shellbeats self-manages yt-dlp

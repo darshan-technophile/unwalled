@@ -10,12 +10,10 @@
 //! - downloads_dir{} -> path string
 //! All JSON is camelCase; errors reject with a human-readable string.
 //!
-//! On Linux/Raspberry Pi, search/downloads and all playback go
-//! through the Shellbeats daemon (see shellbeats.rs); the custom
-//! Innertube resolver/stream server is not used there. The one
-//! exception is trending metadata (see trending_tracks below).
-//! Windows and Android keep the previous native engine. Lyrics
-//! (LRCLIB) are shared.
+//! On Linux/Raspberry Pi, search/trending/downloads and all playback
+//! go through the Shellbeats daemon (see shellbeats.rs); the custom
+//! Innertube resolver/stream server is not used there. Lyrics
+//! (LRCLIB) are shared. Linux-only since 2026-12-18.
 
 use crate::youtube::{self, AppState, Lyrics, Track};
 #[cfg(not(target_os = "linux"))]
@@ -127,31 +125,10 @@ pub async fn trending_tracks(
 ) -> Result<Vec<Track>, String> {
     #[cfg(target_os = "linux")]
     {
-        // Trending metadata comes from the previous Innertube method
-        // (youtube::trending_tracks: WEB search "trending music"),
-        // which carries the real artist channel, duration, thumbnail
-        // and view count that a Shellbeats/yt-dlp search cannot.
-        // Metadata only: playback and downloads still go through the
-        // Shellbeats daemon by video id. If Innertube errors or
-        // returns nothing, fall back to the daemon search, logged.
-        let limit = limit.unwrap_or(24);
-        match youtube::trending_tracks(&state, limit as usize).await {
-            Ok(tracks) if !tracks.is_empty() => Ok(tracks),
-            Ok(_) => {
-                eprintln!(
-                    "[unwalled trending] Innertube trending returned no tracks; \
-                     falling back to Shellbeats search"
-                );
-                daemon_search(&state, "trending music hits", limit).await
-            }
-            Err(e) => {
-                eprintln!(
-                    "[unwalled trending] Innertube trending failed ({e}); \
-                     falling back to Shellbeats search"
-                );
-                daemon_search(&state, "trending music hits", limit).await
-            }
-        }
+        // yt-dlp has no trending feed extractor; the home list is a
+        // Shellbeats search for current hits. Honest, if approximate.
+        // DS confirmed 2026-12-18 this works on the Pi; leave it.
+        daemon_search(&state, "trending music hits", limit.unwrap_or(24)).await
     }
     #[cfg(not(target_os = "linux"))]
     {

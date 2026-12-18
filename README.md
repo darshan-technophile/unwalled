@@ -126,10 +126,7 @@ upstream) and drives search, mpv playback, the yt-dlp download queue
 and playlists over it. State and files are Shellbeats' own
 (`~/.shellbeats/`, `~/Music/shellbeats/*.mp3`), shared with its
 terminal UI. The 5-band EQ maps to mpv `af` filters; the visualizer
-has no analyser feed from mpv and is labelled unavailable. Trending on
-the home screen is fetched the way earlier Unwalled versions did it
-(YouTube Innertube metadata), with a Shellbeats search as fallback;
-playback and downloads always go through Shellbeats. Lyrics come from LRCLIB
+has no analyser feed from mpv and is labelled unavailable. Lyrics come from LRCLIB
 with the title cleaned up first (official-video clutter, featuring credits
 and channel suffixes stripped), preferring a synced match near the track
 duration.
