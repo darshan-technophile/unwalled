@@ -199,7 +199,7 @@ async fn serve_audio(
         let mut headers = cors_headers();
         headers.push(("Content-Type".into(), audio.mime_type.clone()));
         headers.push(("Accept-Ranges".into(), "bytes".into()));
-        headers.push(("Cache-Control".into(), "private, no-store".into()));
+        headers.push(("Cache-Control".into(), "private, max-age=3600".into()));
         if let Some(t) = total {
             headers.push(("Content-Length".into(), t.to_string()));
         }
@@ -265,7 +265,7 @@ async fn serve_audio(
     let mut headers = cors_headers();
     headers.push(("Content-Type".into(), audio.mime_type.clone()));
     headers.push(("Accept-Ranges".into(), "bytes".into()));
-    headers.push(("Cache-Control".into(), "private, no-store".into()));
+    headers.push(("Cache-Control".into(), "private, max-age=3600".into()));
     headers.push(("Content-Length".into(), body.len().to_string()));
     if is_partial {
         let total_s = total
@@ -354,13 +354,34 @@ pub fn start_server(state: AppState) -> Result<String, String> {
 }
 
 fn respond(request: tiny_http::Request, resp: StreamResponse) {
-    let mut response = tiny_http::Response::from_data(resp.body)
-        .with_status_code(resp.status);
-    for (name, value) in resp.headers {
-        if let Ok(header) = tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()) {
-            response.add_header(header);
-        }
-    }
+    // Build the tiny_http response with an explicit content_length
+    // and do NOT also add a Content-Length header: the duplicate
+    // made WebKitGTK treat the stream as unknown-length /
+    // non-seekable (Pi hardware: play worked, seek did nothing, no
+    // Range request ever arrived). HEAD: empty body, length = total.
+    let declared_len = resp
+        .headers
+        .iter()
+        .find(|(k, _)| k == "Content-Length")
+        .and_then(|(_, v)| v.parse::<usize>().ok());
+    let content_length = if resp.body.is_empty() {
+        declared_len
+    } else {
+        Some(resp.body.len())
+    };
+    let headers: Vec<tiny_http::Header> = resp
+        .headers
+        .iter()
+        .filter(|(k, _)| k != "Content-Length")
+        .filter_map(|(k, v)| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).ok())
+        .collect();
+    let response = tiny_http::Response::new(
+        tiny_http::StatusCode(resp.status),
+        headers,
+        std::io::Cursor::new(resp.body),
+        content_length,
+        None,
+    );
     if let Err(e) = request.respond(response) {
         eprintln!("[unwalled stream] failed to write response: {e}");
     }
@@ -415,8 +436,9 @@ mod tests {
     }
 
     /// Mock googlevideo: serves a 3 MiB body with Range support.
-    fn mock_upstream() -> (String, Vec<u8>) {
-        let body: Vec<u8> = (0..3 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+    fn mock_upstream() -> (String, Vec<u8>) { mock_upstream_sized(3 * 1024 * 1024) }
+    fn mock_upstream_sized(size: usize) -> (String, Vec<u8>) {
+        let body: Vec<u8> = (0..size as u32).map(|i| (i % 251) as u8).collect();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let served = body.clone();
@@ -500,6 +522,24 @@ mod tests {
             .await;
             assert_eq!(resp.status, 206);
             assert_eq!(resp.body.len(), body.len());
+            // Initial no-Range GET: 200, Accept-Ranges, full length.
+            let resp = serve(state.clone(), "GET", "/stream/testvideo01", None).await;
+            assert_eq!(resp.status, 200);
+            assert_eq!(resp.body.len(), body.len());
+            assert!(resp.headers.iter().any(|(k, v)| k == "Accept-Ranges" && v == "bytes"));
+            assert!(resp.headers.iter().any(|(k, v)| k == "Content-Length" && v == &body.len().to_string()));
+            // Suffix range (moov fetch / seek near EOF).
+            let resp = serve(state.clone(), "GET", "/stream/testvideo01", Some("bytes=-1024".into())).await;
+            assert_eq!(resp.status, 206);
+            assert_eq!(resp.body, body[body.len() - 1024..]);
+            assert!(resp.headers.iter().any(|(k, v)| k == "Content-Range"
+                && v == &format!("bytes {}-{}/{}", body.len() - 1024, body.len() - 1, body.len())));
+            // Seek range near EOF.
+            let near = body.len() - 2048;
+            let resp = serve(state.clone(), "GET", "/stream/testvideo01",
+                Some(format!("bytes={near}-"))).await;
+            assert_eq!(resp.status, 206);
+            assert_eq!(resp.body, body[near..]);
             // HEAD carries total length, no body.
             let resp = serve(state.clone(), "HEAD", "/stream/testvideo01", None).await;
             assert_eq!(resp.status, 200);
@@ -508,6 +548,31 @@ mod tests {
                 .headers
                 .iter()
                 .any(|(k, v)| k == "Content-Length" && v == &body.len().to_string()));
+        });
+        // File larger than the 4 MiB response cap: initial GET is a
+        // capped 206 with correct Content-Range, seek past cap works.
+        let (url, big) = mock_upstream_sized(6 * 1024 * 1024);
+        let state = AppState::new();
+        let audio = ResolvedAudio {
+            url,
+            mime_type: "audio/mp4".into(),
+            extension: "m4a".into(),
+            itag: 140,
+            content_length: Some(big.len() as u64),
+        };
+        tauri::async_runtime::block_on(async {
+            youtube::cache_resolved(&state, "bigvideo001", &audio).await;
+            let resp = serve(state.clone(), "GET", "/stream/bigvideo001", None).await;
+            assert_eq!(resp.status, 206);
+            assert_eq!(resp.body.len(), MAX_RESPONSE_BYTES as usize);
+            assert!(resp.headers.iter().any(|(k, v)| k == "Content-Range"
+                && v == &format!("bytes 0-{}/{}", MAX_RESPONSE_BYTES - 1, big.len())));
+            assert!(resp.headers.iter().any(|(k, v)| k == "Accept-Ranges" && v == "bytes"));
+            let start = 5 * 1024 * 1024usize;
+            let resp = serve(state.clone(), "GET", "/stream/bigvideo001",
+                Some(format!("bytes={start}-"))).await;
+            assert_eq!(resp.status, 206);
+            assert_eq!(resp.body, big[start..]);
         });
     }
 }

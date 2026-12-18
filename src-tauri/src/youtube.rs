@@ -630,10 +630,40 @@ pub async fn fetch_chunk(
     start: u64,
     end_inclusive: u64,
 ) -> Result<(Vec<u8>, Option<u64>, u16), String> {
+    // Retry transient read failures: googlevideo connections drop
+    // mid-body often enough that a single attempt fails downloads
+    // with reqwest "error decoding response body" (Pi hardware).
+    let mut last_err = String::new();
+    for attempt in 0..3 {
+        match fetch_chunk_once(state, audio, start, end_inclusive).await {
+            Ok(result) => return Ok(result),
+            Err(e) => {
+                eprintln!(
+                    "[unwalled fetch] chunk {start}-{end_inclusive} attempt {} failed: {e}",
+                    attempt + 1
+                );
+                last_err = e;
+                tokio::time::sleep(Duration::from_millis(300 * (attempt + 1))).await;
+            }
+        }
+    }
+    Err(last_err)
+}
+
+async fn fetch_chunk_once(
+    state: &AppState,
+    audio: &ResolvedAudio,
+    start: u64,
+    end_inclusive: u64,
+) -> Result<(Vec<u8>, Option<u64>, u16), String> {
     let resp = state
         .http
         .get(&audio.url)
         .header("Accept", "*/*")
+        // Never let reqwest negotiate gzip on media bytes: a
+        // content-encoded ranged body decodes to the wrong length
+        // and surfaces as "error decoding response body".
+        .header("Accept-Encoding", "identity")
         .header("Range", format!("bytes={start}-{end_inclusive}"))
         .send()
         .await

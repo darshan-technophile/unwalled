@@ -185,18 +185,25 @@ pub async fn download_track(
     };
     emit(0, total);
 
-    let result = download_to_file(&state, &audio, &part_path, total, &emit).await;
+    let mut result = download_to_file(&state, &audio, &part_path, total, &emit).await;
+    if result.is_err() {
+        // One full retry with a fresh resolve: stale googlevideo URLs
+        // and dropped chunk reads both present as decode errors.
+        eprintln!("[unwalled download] {video_id} first attempt failed, re-resolving");
+        youtube::invalidate_resolved(&state, &video_id).await;
+        if let Ok(fresh) = youtube::resolve_audio(&state, &video_id).await {
+            result = download_to_file(&state, &fresh, &part_path, total, &emit).await;
+        }
+    }
     let downloaded = match result {
         Ok(n) => n,
         Err(e) => {
             let _ = tokio::fs::remove_file(&part_path).await;
-            // A stale resolved URL is the usual cause; drop it so a
-            // retry re-resolves.
             youtube::invalidate_resolved(&state, &video_id).await;
             return Err(e);
         }
     };
-    if total > 0 && downloaded < total {
+    if total > 0 && downloaded != total {
         let _ = tokio::fs::remove_file(&part_path).await;
         return Err(format!(
             "download incomplete ({downloaded} of {total} bytes)"

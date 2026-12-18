@@ -72,3 +72,12 @@ npm run lint         # tsc --noEmit
 - Linux .deb depends include gstreamer1.0-plugins-base/-good/-libav;
   AppImage sets bundleMediaFramework. CI build machines must have the
   plugin packages installed for bundling (workflow apt lines).
+- Pi hardware round 2 (2026-12-18): music played but seek did nothing
+  and downloads failed "error decoding response body". Seek: tiny_http
+  from_data sets Content-Length itself; adding our own duplicated the
+  header and WebKitGTK treated the stream as non-seekable (no Range
+  request ever arrived). respond() now skips the duplicate (HEAD
+  excepted) and Cache-Control is private/max-age, not no-store.
+  Downloads: fetch_chunk sends Accept-Encoding: identity (never gzip
+  media bytes) and retries each chunk 3x; download_track retries once
+  with a fresh resolve and verifies exact final size.

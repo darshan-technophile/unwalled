@@ -119,9 +119,25 @@ class AudioEngine {
   }
 
   public seek(seconds: number) {
-    if (this.audio && Number.isFinite(seconds)) {
-      this.audio.currentTime = Math.max(0, seconds);
+    if (!this.audio || !Number.isFinite(seconds)) return;
+    const target = Math.max(0, seconds);
+    const seekable = this.audio.seekable;
+    const ranges: string[] = [];
+    for (let i = 0; i < seekable.length; i++) {
+      ranges.push(`${seekable.start(i).toFixed(1)}-${seekable.end(i).toFixed(1)}`);
     }
+    console.info(
+      `[unwalled seek] target=${target.toFixed(1)} duration=${this.audio.duration} seekable=[${ranges.join(',')}] readyState=${this.audio.readyState}`,
+    );
+    // Clamp into the seekable range when the element reports one;
+    // setting currentTime outside it silently resets on WebKitGTK.
+    let clamped = target;
+    if (seekable.length > 0) {
+      clamped = Math.min(target, seekable.end(seekable.length - 1));
+    } else if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
+      clamped = Math.min(target, this.audio.duration);
+    }
+    this.audio.currentTime = clamped;
   }
 
   private async resolveSrc(track: Track): Promise<string> {
