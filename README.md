@@ -2,13 +2,12 @@
 
 **music without paywalls.**
 
-Unwalled is a free music player for **Android, Windows, Linux and
-Raspberry Pi**. Search
+Unwalled is a free music player for **Linux and Raspberry Pi**. Search
 anything on YouTube and play it in full, with a real 5-band equalizer,
 lyrics that follow the song, and downloads that land on your device as
 actual files. No subscription, no ads, no account.
 
-On **Linux and Raspberry Pi**, Unwalled is a GUI around
+Unwalled is a GUI around
 [Shellbeats](https://github.com/lalo-space/shellbeats) by lalo-space
 (GPL-3.0, source in [`shellbeats/`](shellbeats/README.md)): Shellbeats
 drives yt-dlp and mpv, Unwalled drives Shellbeats. Same library files
@@ -30,17 +29,15 @@ Landing page with download buttons: https://unwalled.vercel.app
 
 - **search and stream** — search YouTube or paste a YouTube link, play full
   tracks, browse trending on the home screen
-- **a real 5-band equalizer** — on Linux/Pi the EQ is mpv audio filters
-  in the Shellbeats engine (the visualizer has no analyser feed there
-  and says so); elsewhere every track plays through one HTML5 audio
-  engine, so EQ and visualizer process the actual sound
+- **a real 5-band equalizer** — the EQ is mpv audio filters in the
+  Shellbeats engine (the visualizer has no analyser feed from mpv and
+  is labelled unavailable, never faked)
 - **synced lyrics** — from [LRCLIB](https://lrclib.net), scrolling with the
   song; tap a line to jump to it. No match is reported honestly, never faked
-- **downloads are real files** — on Linux/Pi, Shellbeats saves `.mp3`
-  files to `~/Music/shellbeats/` (`Title_[videoid].mp3`, shared with the
-  Shellbeats TUI); on Windows `.m4a` to `~/Music/Unwalled`, on Android
-  app storage. Offline playback in the app either way; the file is
-  yours to play anywhere
+- **downloads are real files** — Shellbeats saves `.mp3` files to
+  `~/Music/shellbeats/` (`Title_[videoid].mp3`, shared with the
+  Shellbeats TUI). Offline playback in the app; the file is yours to
+  play anywhere
 - **playlists, favorites, queue, history** — your library lives on your
   device, not in somebody else's cloud
 - **no ads, no account** — open the app, search, press play
@@ -53,9 +50,6 @@ Latest release, **v0.1.0**. Direct links, one tap per platform:
 
 | platform | file | link |
 | --- | --- | --- |
-| Android (arm64, Android 7+) | `Unwalled-android.apk` | [download .apk](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-android.apk) |
-| Windows 10/11 (64-bit) | `Unwalled-windows-x64-setup.exe` | [download .exe](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-windows-x64-setup.exe) |
-| Windows 10/11 (64-bit, .msi) | `Unwalled-windows-x64.msi` | [download .msi](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-windows-x64.msi) |
 | Linux (any distro) | `Unwalled-linux-x86_64.AppImage` | [download .AppImage](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-x86_64.AppImage) |
 | Linux (Debian/Ubuntu) | `Unwalled-linux-amd64.deb` | [download .deb](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-amd64.deb) |
 | Raspberry Pi (Pi OS 64-bit) | `Unwalled-linux-arm64.AppImage` | [download .AppImage](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-arm64.AppImage) |
@@ -63,22 +57,11 @@ Latest release, **v0.1.0**. Direct links, one tap per platform:
 
 All releases: https://github.com/darshan-technophile/unwalled/releases
 
-### install notes (read this, the builds are unsigned)
+### install notes
 
-Code-signing certificates and store listings cost money, and Unwalled is a
-free side project. So the builds ship unsigned for now and your system will
-double-check with you. Unsigned is not the same as unsafe, and the source
-is right here if you want to check.
-
-**Android** — the APK is debug-signed and built for arm64. When you open
-it, Android will ask you to allow installs from your browser: tap
-**Settings** in the prompt, allow it, go back and install. Play Protect may
-also warn; choose **Install anyway**.
-
-**Windows** — SmartScreen will say **"Windows protected your PC"**. Click
-**More info**, then **Run anyway**. The `.exe` is the normal installer; the
-`.msi` is there if you prefer it.
-
+Windows and Android builds were dropped on 2026-12-18: Shellbeats is
+Linux/macOS only, so Unwalled is Linux-only for now. Old Windows assets
+may still sit on the release; they are not updated and not supported.
 
 **Linux** — AppImage: make it executable and run it.
 
@@ -108,7 +91,7 @@ Or the Debian package:
 sudo apt install ./Unwalled-linux-arm64.deb
 ```
 
-**Linux / Raspberry Pi engine:** playback, search and downloads run
+**Engine:** playback, search and downloads run
 through Shellbeats + mpv + yt-dlp. The `.deb` declares the runtime
 packages (`mpv ffmpeg curl libncursesw6 libcurl4 libcjson1`) and apt
 pulls them in; Shellbeats manages its own yt-dlp copy in
@@ -127,7 +110,7 @@ warning on the Pi is harmless: rendering falls back to software.
 ## how it works
 
 Unwalled is a [Tauri 2](https://tauri.app) app: a React front end in a
-native shell, one codebase for Android, Windows and Linux.
+native shell, Linux x86_64 and Raspberry Pi arm64.
 
 The important part is where the audio comes from. Earlier versions streamed
 through a server, and YouTube blocks datacenter IPs, so playback from the
@@ -135,7 +118,7 @@ cloud kept breaking. Audio is now resolved **on your own device**, the way
 your browser would: no server in the middle, no server bill, nothing to
 charge you for.
 
-On Linux and Raspberry Pi the engine is
+The engine is
 [Shellbeats](https://github.com/lalo-space/shellbeats) by lalo-space
 (GPL-3.0): Unwalled spawns `shellbeats --daemon` (a small headless
 control-socket mode added in `shellbeats/daemon.patch`, offered
@@ -143,11 +126,10 @@ upstream) and drives search, mpv playback, the yt-dlp download queue
 and playlists over it. State and files are Shellbeats' own
 (`~/.shellbeats/`, `~/Music/shellbeats/*.mp3`), shared with its
 terminal UI. The 5-band EQ maps to mpv `af` filters; the visualizer
-has no analyser feed from mpv and is labelled unavailable there.
-Windows keeps the previous native resolver + HTML5 audio engine
-(Shellbeats is Linux/macOS only; Windows' fate is still open), and
-Android is planned around youtubedl-android + libmpv with the same
-state formats. Lyrics come from LRCLIB
+has no analyser feed from mpv and is labelled unavailable. Trending on
+the home screen is fetched the way earlier Unwalled versions did it
+(YouTube Innertube metadata), with a Shellbeats search as fallback;
+playback and downloads always go through Shellbeats. Lyrics come from LRCLIB
 with the title cleaned up first (official-video clutter, featuring credits
 and channel suffixes stripped), preferring a synced match near the track
 duration.
@@ -161,15 +143,12 @@ Prerequisites:
 
 - Node.js 20+ and npm
 - Rust (stable) via [rustup](https://rustup.rs)
-- Tauri's system dependencies for your OS:
-  https://tauri.app/start/prerequisites/
-  (on Linux that includes `libwebkit2gtk-4.1-dev` and friends; on Windows,
-  the Microsoft C++ build tools and WebView2)
-- For Android additionally: Android Studio or the Android SDK + NDK, and
-  the Rust Android targets (`rustup target add aarch64-linux-android` and
-  friends). See https://tauri.app/start/prerequisites/#android
+- Tauri's Linux system dependencies:
+  https://tauri.app/start/prerequisites/ (`libwebkit2gtk-4.1-dev` and friends)
+- Shellbeats build deps: `libncurses-dev libcurl4-openssl-dev libcjson-dev`
+- Runtime: `mpv ffmpeg curl`
 
-On Linux, build the bundled Shellbeats engine first (see
+Build the bundled Shellbeats engine first (see
 [`shellbeats/README.md`](shellbeats/README.md) for dependencies and
 license/source offer):
 
@@ -184,15 +163,7 @@ cd unwalled
 npm install
 
 npm run tauri dev        # desktop app, hot reload
-npm run tauri build      # desktop installers for your OS
-```
-
-Android:
-
-```bash
-npm run tauri android init   # first time only
-npm run tauri android dev    # run on a connected device or emulator
-npm run tauri android build  # release APK/AAB
+npm run tauri build      # AppImage + .deb
 ```
 
 Useful checks:
@@ -211,7 +182,7 @@ serves now). The app itself does not need either.
 Made by **Darshan** — Instagram [@darsh.ml](https://www.instagram.com/darsh.ml/),
 GitHub [darshan-technophile](https://github.com/darshan-technophile).
 
-Linux/Raspberry Pi engine: [Shellbeats](https://github.com/lalo-space/shellbeats)
+Engine: [Shellbeats](https://github.com/lalo-space/shellbeats)
 by lalo-space, used as-is as a separate process (see
 [`shellbeats/README.md`](shellbeats/README.md)).
 
