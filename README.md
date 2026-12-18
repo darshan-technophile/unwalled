@@ -17,18 +17,15 @@ Landing page with download buttons: https://unwalled.vercel.app
 
 ## screenshots
 
-| desktop | mobile |
-| --- | --- |
-| ![Unwalled on desktop, dark theme, trending track list with sidebar and player bar](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/aacc510f-96e8-4915-816c-6175c434ec74" />
-) | ![Unwalled on a phone, dark theme, track list with compact player and bottom tab bar](<img width="375" height="812" alt="image" src="https://github.com/user-attachments/assets/f48e17bb-a2ee-4781-b96b-24c76cff4e85" />
-) |
+![Unwalled on desktop: trending tracks, sidebar and player bar](https://github.com/user-attachments/assets/aacc510f-96e8-4915-816c-6175c434ec74)
 
-| synced lyrics | equalizer | downloads |
-| --- | --- | --- |
-| ![Synced lyrics view with the current line highlighted](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/3f6610f3-f559-49e6-a48a-6e134bbb3688" />
-) | ![5-band equalizer panel](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/2967b38c-593f-4d55-b352-cfe990e0d3d7" />
-) | ![Downloads view with saved tracks](<img width="1440" height="900" alt="image" src="https://github.com/user-attachments/assets/4c0fbf8d-8816-4113-85a0-eec680a9e588" />
-) |
+| synced lyrics | equalizer |
+| --- | --- |
+| ![Synced lyrics with the current line highlighted](https://github.com/user-attachments/assets/3f6610f3-f559-49e6-a48a-6e134bbb3688) | ![5-band equalizer panel](https://github.com/user-attachments/assets/2967b38c-593f-4d55-b352-cfe990e0d3d7) |
+
+| downloads | mobile |
+| --- | --- |
+| ![Downloads view with saved tracks](https://github.com/user-attachments/assets/4c0fbf8d-8816-4113-85a0-eec680a9e588) | <img src="https://github.com/user-attachments/assets/f48e17bb-a2ee-4781-b96b-24c76cff4e85" alt="Unwalled on a phone: track list, compact player, bottom tab bar" width="280"> |
 
 ## features
 
