@@ -181,6 +181,17 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
   .downloads{grid-template-columns:1fr 1fr}
   .downloads .btn:last-child{grid-column:1 / -1}
 }
+/* web app moved popup */
+.moved-popup{position:fixed;right:20px;bottom:20px;z-index:50;width:min(360px,calc(100vw - 32px));background:var(--night);color:var(--night-ink);border:1px solid var(--night-rule);border-radius:var(--radius-card);box-shadow:0 16px 40px oklch(18% 0.02 300 / 0.28);padding:22px}
+.moved-popup[hidden]{display:none}
+.moved-popup h2{font-size:1.35rem;line-height:1.1;padding-right:36px}
+.moved-popup p{margin-top:10px;color:var(--night-ink-2);font-size:0.95rem}
+.moved-popup .moved-actions{margin-top:18px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.moved-popup .moved-link{display:inline-flex;align-items:center;min-height:44px;padding-inline:20px;border-radius:var(--radius-pill);background:var(--night-accent);color:var(--night);font-family:var(--font-display);font-weight:500;text-transform:lowercase;text-decoration:none}
+.moved-popup .moved-link:hover{background:var(--accent-soft);color:var(--night)}
+.moved-popup .moved-close{position:absolute;top:10px;right:10px;width:40px;height:40px;border:0;border-radius:var(--radius-pill);background:transparent;color:var(--night-ink-2);font-size:1.25rem;line-height:1;cursor:pointer}
+.moved-popup .moved-close:hover{background:var(--night-3);color:var(--night-ink)}
+@media (max-width:40rem){.moved-popup{right:16px;bottom:16px;left:16px;width:auto}}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   *,*::before,*::after{transition:none}
@@ -362,5 +373,30 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
     </nav>
   </footer>
 </div>
+<div class="moved-popup" id="moved-popup" role="dialog" aria-labelledby="moved-popup-title" aria-describedby="moved-popup-text" hidden>
+  <button class="moved-close" id="moved-popup-close" type="button" aria-label="close">&times;</button>
+  <h2 id="moved-popup-title">the web app moved</h2>
+  <p id="moved-popup-text">Looking for unwalled in your browser? It now lives at <a href="https://unwalled-app.vercel.app/">unwalled-app.vercel.app</a>. This page is for the linux and raspberry pi downloads.</p>
+  <div class="moved-actions">
+    <a class="moved-link" href="https://unwalled-app.vercel.app/">open the web app</a>
+  </div>
+</div>
+<script>
+(function(){
+  var key='unwalled-web-app-moved-dismissed';
+  var popup=document.getElementById('moved-popup');
+  var close=document.getElementById('moved-popup-close');
+  try{if(localStorage.getItem(key)==='1')return;}catch(e){}
+  popup.hidden=false;
+  function dismiss(){
+    popup.hidden=true;
+    try{localStorage.setItem(key,'1');}catch(e){}
+    document.removeEventListener('keydown',onKey);
+  }
+  function onKey(event){if(event.key==='Escape')dismiss();}
+  close.addEventListener('click',dismiss);
+  document.addEventListener('keydown',onKey);
+})();
+</script>
 </body>
 </html>
