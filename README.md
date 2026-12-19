@@ -61,9 +61,15 @@ All releases: https://github.com/darshan-technophile/unwalled/releases
 
 ### install notes
 
-Windows and Android builds were dropped on 2026-12-18: Shellbeats is
-Linux/macOS only, so Unwalled is Linux-only for now. Old Windows assets
-may still sit on the release; they are not updated and not supported.
+Windows and Android builds of this app were dropped on 2026-12-18:
+Shellbeats is Linux/macOS only, so Unwalled is Linux-only for now. Old
+Windows assets may still sit on the release; they are not updated and
+not supported.
+
+**Android?** There's [Unwalled-mobile](https://github.com/darshan-technophile/Unwalled-mobile).
+To be clear, the mobile builds are separate from Unwalled — different
+codebase, different project. The only things they have in common are
+the vision and the features: music without paywalls.
 
 **Linux** — AppImage: make it executable and run it.
 
