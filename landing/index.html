@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>unwalled · music without paywalls</title>
-<meta name="description" content="Unwalled is a free music player for Linux and Raspberry Pi, a GUI around Shellbeats. Search and stream from YouTube on your own device, with a real 5-band equalizer, synced lyrics and downloads that save actual .mp3 files. No paywalls, no ads, no account.">
+<meta name="description" content="Unwalled is a free music player for Linux and Raspberry Pi, a GUI around Shellbeats, with a sibling Android app. Search and stream from YouTube on your own device, with a real 5-band equalizer, synced lyrics and downloads that save actual .mp3 files. No paywalls, no ads, no account.">
 <meta property="og:title" content="unwalled · music without paywalls">
 <meta property="og:description" content="A free music player for Linux and Raspberry Pi, a GUI around Shellbeats. Equalizer, synced lyrics, real .mp3 downloads. No paywalls, no ads, no account.">
 <meta name="theme-color" content="#ece7f7">
@@ -216,7 +216,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
     <div class="hero">
       <div>
         <h1>music without paywalls.</h1>
-        <p class="lead">A free music player for <strong>linux and raspberry pi</strong>, a gui around shellbeats. Full songs from youtube, a real equalizer, synced lyrics, real download files. No ads, no account.</p>
+        <p class="lead">A free music player for <strong>linux and raspberry pi</strong>, a gui around shellbeats — and now <strong>android</strong> too, as its own little sibling project. Full songs from youtube, a real equalizer, synced lyrics, real download files. No ads, no account.</p>
         <div class="downloads">
           <a class="btn btn-primary" href="https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-x86_64.AppImage">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
@@ -226,8 +226,12 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
             raspberry pi <small>.appimage</small>
           </a>
+          <a class="btn" href="https://github.com/darshan-technophile/Unwalled-mobile/releases/latest/download/unwalled-v0.1-beta.apk">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
+            android <small>.apk beta</small>
+          </a>
         </div>
-        <p class="version-note">v0.1.0, free forever. <a href="#download">install notes</a></p>
+        <p class="version-note">linux v0.1.0 · android v0.1 beta, free forever. <a href="#download">install notes</a></p>
       </div>
 
       <div class="mock" role="img" aria-label="Drawing of the unwalled app: a track list with one song playing, synced lyrics beside it, and the player bar with its progress line at the bottom.">
@@ -296,7 +300,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
         </div>
         <div class="feature">
           <h3>downloads are real files</h3>
-          <p>Honest <span class="mono">.mp3</span> files in <span class="mono">~/Music/shellbeats</span>, shared with the shellbeats terminal ui. Yours, offline, anywhere.</p>
+          <p>Real <span class="mono">.mp3</span> files in <span class="mono">~/Music/shellbeats</span>, shared with the shellbeats terminal ui. Yours, offline, anywhere.</p>
         </div>
         <div class="feature">
           <h3>playlists, favorites, queue</h3>
@@ -342,12 +346,20 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
             <a class="btn" href="https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-arm64.deb">.deb instead</a>
           </div>
         </div>
+        <div class="get-row">
+          <h3>android</h3>
+          <p>a separate project, kinda the same thing — native app, same no-paywalls idea, playlist import included</p>
+          <div class="files">
+            <a class="btn btn-primary" href="https://github.com/darshan-technophile/Unwalled-mobile/releases/latest/download/unwalled-v0.1-beta.apk">download .apk</a>
+            <a class="btn" href="https://github.com/darshan-technophile/Unwalled-mobile">source code</a>
+          </div>
+        </div>
       </div>
     </section>
 
     <section aria-labelledby="install-h">
-      <h2 id="install-h">installing, honestly</h2>
-      <p class="section-lead">Linux only for now. The .deb pulls in mpv and ffmpeg; appimage users install them once with apt.</p>
+      <h2 id="install-h">installing</h2>
+      <p class="section-lead">The .deb pulls in mpv and ffmpeg; appimage users install them once with apt. Android just needs the apk and a brave tap on "install anyway".</p>
       <div class="install-rows">
         <div class="install-row">
           <h3>linux</h3>
@@ -356,6 +368,10 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
         <div class="install-row">
           <h3>raspberry pi</h3>
           <p>Needs 64-bit pi os; 32-bit is not supported. Appimage: <code>chmod +x Unwalled-linux-arm64.AppImage</code>, then run it. Or <code>sudo apt install ./Unwalled-linux-arm64.deb</code>. Engine deps: <code>sudo apt install mpv ffmpeg curl libncursesw6 libcurl4 libcjson1</code> (the .deb declares them).</p>
+        </div>
+        <div class="install-row">
+          <h3>android</h3>
+          <p>Download the <code>.apk</code>, open it, and allow installs from your browser or files app when android asks. It's a separate project from this linux app — <a href="https://github.com/darshan-technophile/Unwalled-mobile">unwalled-mobile on github</a> — but kinda the same thing: full songs, real download files in <code>Music/Unwalled</code>, no ads, no account.</p>
         </div>
       </div>
       <div class="honest">
@@ -376,7 +392,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
 <div class="moved-popup" id="moved-popup" role="dialog" aria-labelledby="moved-popup-title" aria-describedby="moved-popup-text" hidden>
   <button class="moved-close" id="moved-popup-close" type="button" aria-label="close">&times;</button>
   <h2 id="moved-popup-title">the web app moved</h2>
-  <p id="moved-popup-text">Looking for unwalled in your browser? It now lives at <a href="https://unwalled-app.vercel.app/">unwalled-app.vercel.app</a>. This page is for the linux and raspberry pi downloads.</p>
+  <p id="moved-popup-text">Looking for unwalled in your browser? It now lives at <a href="https://unwalled-app.vercel.app/">unwalled-app.vercel.app</a>. This page is for the linux, raspberry pi and android downloads.</p>
   <div class="moved-actions">
     <a class="moved-link" href="https://unwalled-app.vercel.app/">open the web app</a>
   </div>
