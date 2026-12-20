@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#17102b"/>
+  <rect x="96" y="96" width="88" height="88" rx="24" fill="#6d28d9"/>
+  <path d="M129 118v44.6a13 13 0 1 0 7.3 11.7V139l21.8-5.5v24.1a13 13 0 1 0 7.3 11.7V119.4L129 127.8z" fill="#f5f2fc" transform="translate(-6,-4) scale(1.15)"/>
+  <text x="96" y="330" font-family="Outfit, Arial, sans-serif" font-size="96" font-weight="600" fill="#f5f2fc" letter-spacing="-3">unwalled</text>
+  <text x="96" y="410" font-family="Outfit, Arial, sans-serif" font-size="52" fill="#c9b8f5">music without paywalls.</text>
+  <text x="96" y="500" font-family="Arial, sans-serif" font-size="34" fill="#9d8fc7">free music app · android, linux &amp; raspberry pi · no ads, no account</text>
+</svg>

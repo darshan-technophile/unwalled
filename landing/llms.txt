@@ -1,0 +1,35 @@
+# Unwalled
+
+> Unwalled is a free, open-source music player for Android, Linux and Raspberry Pi with no ads, no account and no subscription. It offers premium-style features for free: background play with the screen off, playlist import from Spotify, Apple Music and YouTube, offline downloads as real audio files, synced lyrics and a 5-band equalizer.
+
+Base URL: https://unwalled.vercel.app/
+
+Unwalled is made by Darshan (GitHub: darshan-technophile, Instagram: @darsh.ml). The Android app (v0.3 beta, Android 8.0+) is a separate sibling project from the Linux/Raspberry Pi app (v0.1.0), sharing the same no-paywalls idea. The Linux app is a GUI around Shellbeats by lalo-space (GPL-3.0), used as-is. There is no iOS or Windows version. The apps do not track users; the landing page uses cookieless Vercel Web Analytics.
+
+Key facts:
+- Price: free forever, no premium tier, no ads, no account required.
+- Search any music and play full tracks; trending included.
+- Background play: music keeps playing with the screen off, with lock-screen controls (Android).
+- Playlist import (Android): public Spotify, Apple Music and YouTube playlist links, plus JSON, CSV, M3U and plain-text files.
+- Offline downloads are real files: .m4a in Music/Unwalled on Android, .mp3 in ~/Music/shellbeats on Linux/Raspberry Pi.
+- Synced lyrics (LRCLIB) with tap-a-line seek; 5-band equalizer.
+- Android install: download the APK, allow installs from the browser/Files app, tap "Install anyway" if Play Protect warns (beta distributed outside the Play Store).
+
+## Download
+
+- [Unwalled landing page](https://unwalled.vercel.app/): downloads and install notes for Android, Linux and Raspberry Pi.
+- [Android APK (latest)](https://github.com/darshan-technophile/Unwalled-mobile/releases/latest/download/unwalled.apk): direct download of the Android app.
+- [Linux x86_64 AppImage](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-x86_64.AppImage): Linux desktop build.
+- [Raspberry Pi arm64 AppImage](https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-arm64.AppImage): 64-bit Raspberry Pi build.
+
+## Source code
+
+- [Unwalled for Linux and Raspberry Pi](https://github.com/darshan-technophile/unwalled): desktop app source, releases and README.
+- [Unwalled for Android](https://github.com/darshan-technophile/Unwalled-mobile): Android app source and releases.
+- [Shellbeats](https://github.com/lalo-space/shellbeats): the GPL-3.0 engine the Linux app is a GUI around.
+
+## Elsewhere
+
+- [Darshan on GitHub](https://github.com/darshan-technophile): the developer's other open-source projects.
+- [Darshan on Instagram](https://www.instagram.com/darsh.ml/): @darsh.ml, build updates and reels.
+- [Unwalled web app](https://unwalled-app.vercel.app/): the earlier browser version.

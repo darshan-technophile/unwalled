@@ -1,1 +1,18 @@
-{"builds":[{"src":"landing/index.html","use":"@vercel/static"}],"routes":[{"dest":"/landing/index.html","headers":{"cache-control":"public, max-age=0, must-revalidate"},"src":"/"},{"dest":"/landing/index.html","src":"/index.html"}],"version":2}
+{
+  "builds": [
+    { "src": "landing/index.html", "use": "@vercel/static" },
+    { "src": "landing/robots.txt", "use": "@vercel/static" },
+    { "src": "landing/sitemap.xml", "use": "@vercel/static" },
+    { "src": "landing/llms.txt", "use": "@vercel/static" },
+    { "src": "landing/og.svg", "use": "@vercel/static" }
+  ],
+  "routes": [
+    { "src": "/robots.txt", "dest": "/landing/robots.txt", "headers": { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } },
+    { "src": "/sitemap.xml", "dest": "/landing/sitemap.xml", "headers": { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } },
+    { "src": "/llms.txt", "dest": "/landing/llms.txt", "headers": { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } },
+    { "src": "/og.svg", "dest": "/landing/og.svg", "headers": { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } },
+    { "src": "/", "dest": "/landing/index.html", "headers": { "cache-control": "public, max-age=0, must-revalidate" } },
+    { "src": "/index.html", "dest": "/landing/index.html" }
+  ],
+  "version": 2
+}
