@@ -192,8 +192,9 @@ by lalo-space, used as-is as a separate process (see
 
 ## license
 
-No license file yet for the Unwalled GUI code, so default copyright
-applies: all rights reserved by Darshan. Ask before reusing the code.
+Unwalled is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License v3.0 — see
+[`LICENSE`](LICENSE). Copyright (C) 2026 Darshan Saravanan.
 The bundled Shellbeats engine in `shellbeats/` is GPL-3.0; its complete
 corresponding source (including `daemon.patch`) is in that directory,
 which is the source offer for the bundled binary.
