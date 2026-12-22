@@ -121,7 +121,7 @@
           "name": "Why does Android warn me when installing the APK?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Unwalled is distributed as an APK outside the Play Store, so Android asks you to allow installs from your browser or Files app, and Play Protect may warn because it is a beta. Tap Allow, then Install anyway. The source code is open on GitHub if you want to check it first."
+            "text": "Unwalled is distributed as an APK outside the Play Store, so Android asks you to allow installs from your browser or Files app, and Play Protect may warn about an app distributed outside the Play Store. Tap Allow, then Install anyway. The source code is open on GitHub if you want to check it first."
           }
         },
         {
@@ -317,7 +317,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
   .downloads .btn:last-child{grid-column:1 / -1}
 }
 
-.btn-android{background:var(--accent);color:var(--accent-ink);box-shadow:0 10px 28px oklch(50% 0.25 290 / 0.35);font-weight:600;min-height:58px;font-size:1.05rem;grid-column:1 / -1}
+.btn-android{text-transform:none;background:var(--accent);color:var(--accent-ink);box-shadow:0 10px 28px oklch(50% 0.25 290 / 0.35);font-weight:600;min-height:58px;font-size:1.05rem;grid-column:1 / -1}
 .btn-android:hover{background:var(--accent-deep);color:var(--accent-ink)}
 .btn-android small{opacity:0.85}
 .get-row-android{background:var(--paper-2);border-radius:var(--radius-card);padding-inline:24px;margin-inline:-24px}
@@ -345,7 +345,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
   .install-row p{line-height:1.7}
   code{overflow-wrap:anywhere}
   footer{padding-bottom:104px}
-  .sticky-cta{display:flex;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:40;align-items:center;justify-content:center;gap:8px;min-height:60px;border-radius:var(--radius-pill);background:var(--accent);color:var(--accent-ink);font-family:var(--font-display);font-weight:600;font-size:1.05rem;text-transform:lowercase;text-decoration:none;box-shadow:0 14px 36px oklch(43% 0.22 290 / 0.45)}
+  .sticky-cta{display:flex;text-transform:none;position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:40;align-items:center;justify-content:center;gap:8px;min-height:60px;border-radius:var(--radius-pill);background:var(--accent);color:var(--accent-ink);font-family:var(--font-display);font-weight:600;font-size:1.05rem;text-transform:none;text-decoration:none;box-shadow:0 14px 36px oklch(43% 0.22 290 / 0.45)}
   .sticky-cta small{font-family:var(--font-body);font-weight:400;font-size:0.8rem;opacity:0.85}
   .moved-popup#moved-popup{bottom:calc(88px + env(safe-area-inset-bottom))}
 }
@@ -388,7 +388,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
         <div class="downloads">
           <a class="btn btn-android" href="https://github.com/darshan-technophile/Unwalled-mobile/releases/latest/download/unwalled.apk">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
-            download for android <small>.apk · beta v0.3</small>
+            Download Unwalled Latest stable
           </a>
           <a class="btn" href="https://github.com/darshan-technophile/unwalled/releases/latest/download/Unwalled-linux-x86_64.AppImage">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
@@ -399,7 +399,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
             raspberry pi <small>.appimage</small>
           </a>
         </div>
-        <p class="version-note">linux v0.1.0 · android v0.3 beta, free forever. <a href="#download">install notes</a></p>
+        <p class="version-note">linux v0.1.0 · android latest stable, free forever. <a href="#download">install notes</a></p>
       </div>
 
       <div class="mock" role="img" aria-label="Drawing of the unwalled app: a track list with one song playing, synced lyrics beside it, and the player bar with its progress line at the bottom.">
@@ -496,7 +496,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
 
     <section id="download" aria-labelledby="download-h">
       <h2 id="download-h">get unwalled</h2>
-      <p class="section-lead">Version v0.1.0, straight from the latest release.</p>
+      <p class="section-lead">Linux v0.1.0 and Android latest stable, straight from the latest releases.</p>
       <div class="get-rows">
         <div class="get-row">
           <h3>linux</h3>
@@ -518,7 +518,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
           <h3>android</h3>
           <p>a separate project, kinda the same thing — native app, same no-paywalls idea, playlist import included</p>
           <div class="files">
-            <a class="btn btn-primary" href="https://github.com/darshan-technophile/Unwalled-mobile/releases/latest/download/unwalled.apk">download .apk</a>
+            <a class="btn btn-primary" href="https://github.com/darshan-technophile/Unwalled-mobile/releases/latest/download/unwalled.apk" style="text-transform:none">Download Unwalled Latest stable</a>
             <a class="btn" href="https://github.com/darshan-technophile/Unwalled-mobile">source code</a>
           </div>
         </div>
@@ -555,7 +555,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
         <div class="faq-item"><h3>Is Unwalled a good free Spotify alternative?</h3><p>If you want a free music app without ads or shuffle-only playback, yes: Unwalled lets you search any music, play full tracks in the background with your screen off, control your own playlists and queue, and download songs as real files — without paying for premium.</p></div>
         <div class="faq-item"><h3>Can I import my Spotify or Apple Music playlists?</h3><p>Yes. The Android app imports public playlists from Spotify, Apple Music and YouTube links, as well as JSON, CSV, M3U and plain-text playlist files, matching songs automatically.</p></div>
         <div class="faq-item"><h3>Does Unwalled work offline?</h3><p>Yes. Downloads save real audio files on your device — .m4a files in Music/Unwalled on Android and .mp3 files in ~/Music/shellbeats on Linux and Raspberry Pi — so downloaded songs play offline and stay yours.</p></div>
-        <div class="faq-item"><h3>Why does Android warn me when installing the APK?</h3><p>Unwalled is distributed as an APK outside the Play Store, so Android asks you to allow installs from your browser or Files app, and Play Protect may warn because it is a beta. Tap Allow, then Install anyway. The source code is open on GitHub if you want to check it first.</p></div>
+        <div class="faq-item"><h3>Why does Android warn me when installing the APK?</h3><p>Unwalled is distributed as an APK outside the Play Store, so Android asks you to allow installs from your browser or Files app, and Play Protect may warn about an app distributed outside the Play Store. Tap Allow, then Install anyway. The source code is open on GitHub if you want to check it first.</p></div>
         <div class="faq-item"><h3>Is Unwalled open source?</h3><p>Yes. Unwalled is open source on GitHub (darshan-technophile/unwalled for Linux and Raspberry Pi, darshan-technophile/Unwalled-mobile for Android). The Linux app is a GUI around Shellbeats by lalo-space (GPL-3.0), used as-is.</p></div>
       </div>
     </section>
@@ -570,7 +570,7 @@ footer .links a:hover{background:var(--paper-2);color:var(--ink)}
     </nav>
   </footer>
 </div>
-<a class="sticky-cta" href="https://github.com/darshan-technophile/Unwalled-mobile/releases/latest/download/unwalled.apk">download for android <small>.apk · beta v0.3</small></a>
+<a class="sticky-cta" href="https://github.com/darshan-technophile/Unwalled-mobile/releases/latest/download/unwalled.apk">Download Unwalled Latest stable</a>
 <div class="moved-popup" id="moved-popup" role="dialog" aria-labelledby="moved-popup-title" aria-describedby="moved-popup-text" hidden>
   <button class="moved-close" id="moved-popup-close" type="button" aria-label="close">&times;</button>
   <h2 id="moved-popup-title">the web app moved</h2>
