@@ -13,7 +13,8 @@
 src/                  # React GUI: components, views, stores
   services/           # platform.ts (Tauri commands), audioEngine.ts (daemon playback)
 src-tauri/src/        # commands.rs, shellbeats.rs (daemon client),
-                      # lyrics.rs (LRCLIB), state.rs (types/AppState)
+                      # lyrics.rs (LRCLIB), state.rs (types/AppState),
+                      # mpris.rs (media controls, see below)
 shellbeats/           # upstream Shellbeats + daemon.patch (GPL-3.0)
 landing/              # unwalled.vercel.app download page (static)
 docs/screenshots/     # README screenshots
@@ -85,6 +86,76 @@ npm run lint         # tsc --noEmit
 - Pi runtime deps: mpv ffmpeg curl libncursesw6 libcurl4 libcjson1
   (deb Depends declares them; build deps libncurses-dev
   libcurl4-openssl-dev libcjson-dev). Shellbeats self-manages yt-dlp
-  in ~/.shellbeats/bin. CI must build shellbeats/ and bundle the
+  in ~/.shellbeats/bin: the updater fetches the standalone binary
+  (yt-dlp_linux / yt-dlp_linux_aarch64, own Python bundled) since
+  yt-dlp dropped Python 3.10, and validates `--version` so a broken
+  local copy self-heals even when the version file is current
+  (2026-12-27; daemon.patch carries this too). CI must build shellbeats/ and bundle the
   binary next to the app / as resource — workflow file change is
   DS-paste only (Muse GitHub App has no workflows permission).
+
+## MPRIS media controls (2026-12-27)
+- src-tauri/src/mpris.rs (Tauri-free, shared with
+  examples/mpris_harness.rs): souvlaki 0.9 `use_zbus` backend
+  (pure Rust, no libdbus dep — release workflow/Pi need nothing
+  extra), registers org.mpris.MediaPlayer2.unwalled in lib.rs
+  setup; failure (no session bus) logs + retries on mpris_update,
+  never crashes. Raise focuses the main window in Rust; other
+  controls emit `mpris-control` and audioEngine drives the player
+  store (daemon/embed/local alike). stop = pause + position 0;
+  quit ignored. Frontend pushes state via mpris_update
+  (platform.ts updateMpris; <=1/sec position, immediate on
+  track/status change; stopped + metadata cleared at queue end).
+  navigator.mediaSession deliberately removed (duplicate-player /
+  double media-key risk). souvlaki 0.9 has no CanGoNext/
+  CanGoPrevious/loop/shuffle setters — accepted from frontend,
+  not publishable yet.
+
+## Mobile parity (2026-12-27)
+- Local playback fix: tracks with a localPath (or source 'local')
+  route to daemon play_local via sb_play_local, never send a
+  non-11-char id to daemon play/download/playlist_add
+  (src/utils/trackRouting.ts is the pure routing core, unit-tested;
+  Rust require_video_id guards as defense in depth). Local-file
+  preferred even when a videoId exists. mergeLocalDownloads stamps
+  localPath onto favorites/playlists/history copies; list_downloads
+  recognises mp3/m4a/mp4/webm/ogg/opus/flac/wav/aac/mkv
+  case-insensitively; Downloads view has rescan. Plain dropped-in
+  `Artist - Title.mp3` (no [videoid]) plays — daemon-smoke proven
+  2026-12-27 (fake-mpv IPC shim; real mpv/Pi still DS-verify).
+- Browse chips (style/language/artists, mirrored from mobile
+  App.kt) route into SearchView; search filter is query-shaping +
+  title heuristics (copy says so), load-more refetches 25→100 with
+  dedupe, recents (20) + autocomplete (Rust search_suggestions,
+  suggestqueries, fail-silent) in useSearchStore, query/results
+  retained across views. Pasted video links autoplay; playlist
+  links point at the importer.
+- Import (PlaylistsView → ImportModal): folder scan (Rust
+  scan_folder, recursive, 500 cap, path entry + drag-drop; no dialog
+  plugin) → local-track playlist; Spotify/Apple/YouTube public
+  playlist links + JSON/CSV/M3U/plain files (src/services/
+  playlistImport.ts, ported from mobile PlaylistImport.kt; page
+  fetch via Rust fetch_url_text reqwest+browser UA, 4MB cap) matched
+  via daemon search, max 200, ghosts named. Extractors are
+  fixture-tested only — first live fetch is in the real app.
+  YouTube playlist continuation pages are not fetched (partial note
+  shown instead of silent truncation).
+- Player extras (useSettingsStore 'unwalled-settings-v2', defaults
+  mirror mobile: sponsorblock+autoplay on, mini player off, accent
+  ultraviolet): 7 accent presets via [data-accent] CSS vars; sleep
+  timer; autoplay related via daemon search seed (no radio endpoint
+  on desktop), repeat modes win, seed-once guard; SponsorBlock
+  (music_offtopic/sponsor/intro/outro, webview fetch, silent fail,
+  local tracks skipped); mini player = YouTube embed (daemon paused,
+  downloads/EQ greyed, local tracks stay on mpv) + compact
+  always-on-top window (Rust set_mini_window 380x220, restore
+  1280x800). Embed iframe + PiP window behaviour are
+  hardware-unverified (WebKitGTK/WM) — DS test.
+- Exit (2026-12-27): window CloseRequested + RunEvent
+  ExitRequested/Exit call Daemon::shutdown_blocking (stop, plus
+  shutdown + bounded child wait only if this instance spawned the
+  daemon; a reused daemon is never killed) — closing the app stops
+  the music instead of orphaning daemon/mpv.
+- Tests: npm test (node:test, src/utils + src/services, 57 tests).
+  cargo check passes on InstaBox brave-hawk (webkit2gtk present);
+  this VM has no cargo/mpv.

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Play, Trash2, CheckCircle2, Clock, FileAudio, Music, RotateCcw, FolderOpen } from 'lucide-react';
+import { Download, Play, Trash2, CheckCircle2, Clock, FileAudio, Music, RotateCcw, FolderOpen, RefreshCw } from 'lucide-react';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { formatDuration } from '../../utils/audioMath';
@@ -21,6 +21,7 @@ export const DownloadsView: React.FC = () => {
   const playTrack = usePlayerStore((s) => s.playTrack);
   const inApp = isTauri();
   const [folderPath, setFolderPath] = useState<string | null>(null);
+  const [rescanning, setRescanning] = useState(false);
 
   // In the app, downloads are real files: scan the folder on mount and
   // merge whatever is on disk into the library.
@@ -57,12 +58,34 @@ export const DownloadsView: React.FC = () => {
     );
   };
 
+  const handleRescan = async () => {
+    if (rescanning) return;
+    setRescanning(true);
+    try {
+      const files = await listLocalDownloads();
+      mergeLocalDownloads(files);
+      toast.success(
+        files.length === 1
+          ? 'rescanned: 1 audio file in the downloads folder'
+          : `rescanned: ${files.length} audio files in the downloads folder`,
+      );
+    } catch {
+      toast.error('the downloads folder could not be read');
+    } finally {
+      setRescanning(false);
+    }
+  };
+
   const handleOpenFolder = () => {
     openDownloadsFolder().catch(() => toast.error('the downloads folder could not be opened'));
   };
 
   const playDownload = (d: DownloadItem) =>
-    playTrack({ ...d.track, source: 'local' as const, localPath: d.localPath });
+    playTrack({
+      ...d.track,
+      source: 'local' as const,
+      localPath: d.localPath || d.track.localPath,
+    });
 
   const handlePlayAllOffline = () => {
     if (completed.length > 0) {
@@ -95,6 +118,16 @@ export const DownloadsView: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {inApp && (
+            <button
+              onClick={handleRescan}
+              disabled={rescanning}
+              className="btn min-h-11 sm:min-h-10"
+            >
+              <RefreshCw className={`h-4 w-4 ${rescanning ? 'animate-spin' : ''}`} />
+              {rescanning ? 'rescanning…' : 'rescan folder'}
+            </button>
+          )}
           {inApp && (
             <button onClick={handleOpenFolder} className="btn min-h-11 sm:min-h-10">
               <FolderOpen className="h-4 w-4" />
@@ -163,14 +196,20 @@ export const DownloadsView: React.FC = () => {
                 <p className="truncate text-xs text-muted">{item.track.artist}</p>
                 <p className="mt-0.5 text-xs text-error">{item.error || 'download failed'}</p>
               </div>
-              <button
-                onClick={() => startDownload(item.track)}
-                className="btn h-11 shrink-0 sm:h-10"
-                aria-label={`Retry download of ${item.track.title}`}
-              >
-                <RotateCcw className="h-4 w-4" />
-                retry
-              </button>
+              {item.track.source === 'local' ? (
+                <span className="shrink-0 text-xs text-muted">
+                  local file, nothing to download. rescan or remove it.
+                </span>
+              ) : (
+                <button
+                  onClick={() => startDownload(item.track)}
+                  className="btn h-11 shrink-0 sm:h-10"
+                  aria-label={`Retry download of ${item.track.title}`}
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  retry
+                </button>
+              )}
               <button
                 onClick={() => removeDownload(item.id)}
                 className="icon-btn h-11 w-10 shrink-0 hover:text-error sm:h-10"
@@ -228,7 +267,9 @@ export const DownloadsView: React.FC = () => {
                     >
                       {item.track.title}
                     </h4>
-                    <span className="chip hidden shrink-0 min-[400px]:inline-flex">offline</span>
+                    <span className="chip hidden shrink-0 min-[400px]:inline-flex">
+                      {item.track.source === 'local' ? 'local file' : 'offline'}
+                    </span>
                   </div>
                   <p className="truncate text-xs text-muted">{item.track.artist}</p>
                   <p className="mt-0.5 flex items-center gap-1 text-xs text-muted">

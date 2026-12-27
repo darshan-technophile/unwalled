@@ -721,6 +721,50 @@ static bool copy_to_clipboard(const char *text) {
     return false;
 }
 
+// Download the standalone yt-dlp binary (own Python bundled, glibc 2.17+)
+// for this build's arch, not the platform-independent zipapp: current
+// yt-dlp requires Python 3.11+, so the zipapp crashes on older distros
+// (e.g. Ubuntu 22.04 / Zorin Jammy, Python 3.10). Other arches fall back
+// to the zipapp and need a new enough system Python.
+#if defined(__x86_64__)
+#define YTDLP_ASSET "yt-dlp_linux"
+#elif defined(__aarch64__)
+#define YTDLP_ASSET "yt-dlp_linux_aarch64"
+#else
+#define YTDLP_ASSET "yt-dlp"
+#endif
+
+// True if the local yt-dlp actually runs (`--version` exits 0 within the
+// timeout). Catches a broken install the version file thinks is current
+// (e.g. a zipapp needing a newer Python than the system has), so the
+// updater can self-heal instead of skipping the download forever.
+static bool ytdlp_binary_works(const char *path) {
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            if (devnull > STDERR_FILENO) close(devnull);
+        }
+        execl(path, path, "--version", (char *)NULL);
+        _exit(127);
+    }
+    // Standalone first run unpacks itself; allow a generous window.
+    for (int waited_ms = 0; waited_ms < 20000; waited_ms += 100) {
+        int status;
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid) return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (r < 0 && errno != EINTR) return false;
+        usleep(100 * 1000);
+    }
+    kill(pid, SIGKILL);
+    int status;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    return false;
+}
+
 static void *ytdlp_update_thread_func(void *arg) {
     AppState *st = (AppState *)arg;
 
@@ -833,6 +877,15 @@ static void *ytdlp_update_thread_func(void *arg) {
         }
     }
 
+    if (!needs_download && !ytdlp_binary_works(st->ytdlp_local_path)) {
+        // Version file says current but the binary does not run (e.g. a
+        // zipapp auto-updated past the system Python). Force a fresh
+        // download of the standalone binary to self-heal.
+        sb_log("  local yt-dlp %s does not run; forcing re-download",
+               st->ytdlp_local_path);
+        needs_download = true;
+    }
+
     if (!needs_download) {
         sb_log("  already up to date, skipping download");
         snprintf(st->ytdlp_update_status, sizeof(st->ytdlp_update_status),
@@ -849,7 +902,7 @@ static void *ytdlp_update_thread_func(void *arg) {
              "Downloading yt-dlp %s...", tag);
 
     const char *ytdlp_url =
-        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp";
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/" YTDLP_ASSET;
     int result;
     if (has_curl) {
         char *dl_argv[] = {
@@ -881,9 +934,15 @@ static void *ytdlp_update_thread_func(void *arg) {
             sb_log("  WARN: could not write version file");
         }
         st->ytdlp_has_local = true;
-        snprintf(st->ytdlp_update_status, sizeof(st->ytdlp_update_status),
-                 "yt-dlp updated to %s", tag);
-        sb_log("  SUCCESS: yt-dlp updated to %s", tag);
+        if (ytdlp_binary_works(st->ytdlp_local_path)) {
+            snprintf(st->ytdlp_update_status, sizeof(st->ytdlp_update_status),
+                     "yt-dlp updated to %s", tag);
+            sb_log("  SUCCESS: yt-dlp updated to %s", tag);
+        } else {
+            snprintf(st->ytdlp_update_status, sizeof(st->ytdlp_update_status),
+                     "yt-dlp %s downloaded but does not run", tag);
+            sb_log("  WARN: downloaded yt-dlp %s does not run", tag);
+        }
     } else {
         snprintf(st->ytdlp_update_status, sizeof(st->ytdlp_update_status),
                  "yt-dlp download failed");
@@ -2761,7 +2820,16 @@ static int run_search(AppState *st, const char *raw_query) {
     }
     
     free(line);
-    sb_exec_pclose(fp);
+    int ytdlp_status = sb_exec_pclose(fp);
+
+    if (count == 0 && !st->yt_blocked && ytdlp_status != 0) {
+        // yt-dlp itself failed (missing, crashed, bad Python, ...).
+        // Surface an error instead of a silent empty result list.
+        sb_log("[PLAYBACK] run_search: yt-dlp exited with status %d",
+               ytdlp_status);
+        st->search_count = 0;
+        return -1;
+    }
 
     st->search_count = count;
     st->search_selected = 0;

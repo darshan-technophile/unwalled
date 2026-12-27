@@ -15,10 +15,14 @@ import {
   Music2,
   Music,
   Download,
+  Moon,
+  PictureInPicture2,
 } from 'lucide-react';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useLibraryStore } from '../store/useLibraryStore';
-import { audioEngine } from '../services/audioEngine';
+import { useSettingsStore } from '../store/useSettingsStore';
+import { audioEngine, isEmbedActive } from '../services/audioEngine';
+import { isLocalTrack, isTauri, setMiniWindow as setMiniWindowNative, videoIdOf } from '../services/platform';
 import { formatDuration, calculateProgress, calculateTimeFromProgress } from '../utils/audioMath';
 import { toast } from 'sonner';
 
@@ -55,6 +59,16 @@ export const PlayerBar: React.FC = () => {
   const isFavorite = useLibraryStore((s) => (currentTrack ? s.isFavorite(currentTrack.id) : false));
   const startDownload = useLibraryStore((s) => s.startDownload);
 
+  const miniPlayerMode = useSettingsStore((s) => s.miniPlayerMode);
+  const setMiniPlayerMode = useSettingsStore((s) => s.setMiniPlayerMode);
+  const miniWindow = useSettingsStore((s) => s.miniWindow);
+  const setMiniWindow = useSettingsStore((s) => s.setMiniWindow);
+  const sleepEndsAt = usePlayerStore((s) => s.sleepEndsAt);
+  const setSleepTimer = usePlayerStore((s) => s.setSleepTimer);
+  const embedActive = isEmbedActive(currentTrack);
+
+  const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
+  const [sleepNow, setSleepNow] = useState(() => Date.now());
   const [hoverSeekTime, setHoverSeekTime] = useState<number | null>(null);
   const [hoverSeekPos, setHoverSeekPos] = useState<number>(0);
   const progressBarRef = useRef<HTMLDivElement>(null);
@@ -66,20 +80,22 @@ export const PlayerBar: React.FC = () => {
     (window as any).__unwalledAudioEngine = audioEngine;
   }, []);
 
+  // The key includes mini player mode, so flipping it re-routes the
+  // current track through the engine (daemon <-> embed) in place.
   const lastPlayedKey = useRef<string>('');
   useEffect(() => {
     if (!currentTrack) return;
-    const key = `${currentIndex}:${currentTrack.id}:${currentTrack.source}`;
+    const key = `${currentIndex}:${currentTrack.id}:${currentTrack.source}:${miniPlayerMode}`;
     if (key !== lastPlayedKey.current && usePlayerStore.getState().isPlaying) {
       lastPlayedKey.current = key;
       audioEngine.playTrack(currentTrack);
     }
-  }, [currentTrack, currentIndex]);
+  }, [currentTrack, currentIndex, miniPlayerMode]);
 
   useEffect(() => {
     if (!currentTrack) return;
     if (isPlaying) {
-      const key = `${currentIndex}:${currentTrack.id}:${currentTrack.source}`;
+      const key = `${currentIndex}:${currentTrack.id}:${currentTrack.source}:${miniPlayerMode}`;
       if (key !== lastPlayedKey.current) {
         lastPlayedKey.current = key;
         audioEngine.playTrack(currentTrack);
@@ -89,7 +105,32 @@ export const PlayerBar: React.FC = () => {
     } else {
       audioEngine.pause();
     }
-  }, [isPlaying, currentTrack, currentIndex]);
+  }, [isPlaying, currentTrack, currentIndex, miniPlayerMode]);
+
+  // Sleep countdown display; the engine enforces the actual pause.
+  useEffect(() => {
+    if (sleepEndsAt === null) return;
+    setSleepNow(Date.now());
+    const tick = setInterval(() => setSleepNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [sleepEndsAt]);
+
+  const sleepRemaining =
+    sleepEndsAt === null ? null : Math.max(0, Math.ceil((sleepEndsAt - sleepNow) / 1000));
+
+  const toggleMiniWindow = async () => {
+    const next = !miniWindow;
+    if (!isTauri()) {
+      toast.error('mini window needs the desktop app');
+      return;
+    }
+    try {
+      await setMiniWindowNative(next);
+      setMiniWindow(next);
+    } catch (err: any) {
+      toast.error(`mini window failed: ${err?.message || err}`);
+    }
+  };
 
   useEffect(() => {
     audioEngine.setVolume(volume, isMuted);
@@ -121,7 +162,19 @@ export const PlayerBar: React.FC = () => {
   const currentProgress = calculateProgress(currentTime, duration);
 
   const getSourceBadge = () => {
-    if (!currentTrack || currentTrack.source !== 'local') return null;
+    if (!currentTrack) return null;
+    if (embedActive) {
+      return <span className="chip hidden shrink-0 sm:inline-flex">mini player</span>;
+    }
+    if (miniPlayerMode && isLocalTrack(currentTrack)) {
+      // The embed cannot play files; downloaded tracks stay on mpv.
+      return (
+        <span className="chip chip-outline hidden shrink-0 sm:inline-flex" title="downloaded file — mini player cannot play local files, so this one stays on the normal player">
+          offline copy
+        </span>
+      );
+    }
+    if (currentTrack.source !== 'local') return null;
     return <span className="chip chip-outline hidden shrink-0 sm:inline-flex">offline</span>;
   };
 
@@ -172,11 +225,23 @@ export const PlayerBar: React.FC = () => {
               lastPlayedKey.current = '';
               usePlayerStore.getState().resume();
               audioEngine.playTrack(currentTrack);
-              lastPlayedKey.current = `${currentIndex}:${currentTrack.id}:${currentTrack.source}`;
+              lastPlayedKey.current = `${currentIndex}:${currentTrack.id}:${currentTrack.source}:${miniPlayerMode}`;
             }}
           >
             try again
           </button>
+          {!miniPlayerMode && !isLocalTrack(currentTrack) && videoIdOf(currentTrack) && (
+            <button
+              className="btn h-9 shrink-0"
+              onClick={() => {
+                setMiniPlayerMode(true);
+                usePlayerStore.getState().setPlaybackError(null);
+                usePlayerStore.getState().resume();
+              }}
+            >
+              try mini player
+            </button>
+          )}
           <button className="btn btn-quiet h-9 shrink-0" onClick={nextTrack}>
             skip
           </button>
@@ -356,8 +421,13 @@ export const PlayerBar: React.FC = () => {
                 startDownload(currentTrack);
                 toast.info(`downloading "${currentTrack.title}"`);
               }}
+              disabled={embedActive}
               className="icon-btn hidden sm:inline-flex"
-              title="download current track"
+              title={
+                embedActive
+                  ? 'downloads need the normal player — turn off mini player to download'
+                  : 'download current track'
+              }
               aria-label="download current track"
             >
               <Download className="h-4 w-4" />
@@ -380,6 +450,72 @@ export const PlayerBar: React.FC = () => {
             aria-label="lyrics"
           >
             <Music2 className="h-4 w-4" />
+          </button>
+
+          {/* sleep timer */}
+          <div className="relative shrink-0">
+            <button
+              onClick={() => setSleepMenuOpen((open) => !open)}
+              className={`icon-btn ${sleepRemaining !== null ? 'icon-btn-wide' : ''}`}
+              data-active={sleepRemaining !== null}
+              title={
+                sleepRemaining !== null
+                  ? `sleep timer: pausing in ${formatDuration(sleepRemaining)}`
+                  : 'sleep timer'
+              }
+              aria-label="sleep timer"
+              aria-expanded={sleepMenuOpen}
+            >
+              <Moon className="h-4 w-4" />
+              {sleepRemaining !== null && (
+                <span className="time text-ink">{formatDuration(sleepRemaining)}</span>
+              )}
+            </button>
+            {sleepMenuOpen && (
+              <div
+                className="panel-raised absolute right-0 bottom-full z-40 mb-2 w-44 p-2"
+                role="menu"
+                aria-label="sleep timer presets"
+              >
+                <p className="label px-2 pt-1">pause playback in</p>
+                {[15, 30, 45, 60].map((minutes) => (
+                  <button
+                    key={minutes}
+                    role="menuitem"
+                    className="nav-item"
+                    onClick={() => {
+                      setSleepTimer(minutes);
+                      setSleepMenuOpen(false);
+                      toast.info(`sleep timer set — pausing in ${minutes} min`);
+                    }}
+                  >
+                    {minutes} min
+                  </button>
+                ))}
+                <button
+                  role="menuitem"
+                  className="nav-item"
+                  disabled={sleepEndsAt === null}
+                  onClick={() => {
+                    setSleepTimer(null);
+                    setSleepMenuOpen(false);
+                    toast.info('sleep timer off');
+                  }}
+                >
+                  off
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            onClick={() => void toggleMiniWindow()}
+            className="icon-btn shrink-0"
+            data-active={miniWindow}
+            title={miniWindow ? 'restore window' : 'mini window (always on top)'}
+            aria-label={miniWindow ? 'restore window' : 'mini window'}
+          >
+            <PictureInPicture2 className="h-4 w-4" />
           </button>
 
           <button

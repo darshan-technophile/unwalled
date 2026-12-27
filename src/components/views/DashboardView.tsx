@@ -1,8 +1,10 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Play, Sparkles } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
+import { useSearchStore } from '../../store/useSearchStore';
+import { BROWSE_ROWS } from '../../utils/browseCategories';
 import { TrackRow } from '../TrackRow';
 import type { Track } from '../../types/nuclear';
 import { toast } from 'sonner';
@@ -19,6 +21,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const playTrack = usePlayerStore((s) => s.playTrack);
   const history = useLibraryStore((s) => s.history);
+  const setSearchFilter = useSearchStore((s) => s.setFilter);
+  const setRetainedMarker = useSearchStore((s) => s.setRetainedMarker);
 
   const { data, isLoading, error, refetch } = useQuery<{ tracks: Track[] }>({
     queryKey: ['top-tracks'],
@@ -53,17 +57,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-2 mt-5" role="group" aria-label="explore">
-          <button onClick={() => onSearchGenre('Synthwave Cyberpunk')} className="pill h-10 whitespace-nowrap">
-            <Sparkles className="w-4 h-4" />
-            explore synthwave
-          </button>
-          <button onClick={() => onSearchGenre('Synthwave Rock')} className="pill h-10 whitespace-nowrap">
-            youtube, live sets
-          </button>
-          <button onClick={() => onSearchGenre('Chillwave Lo-Fi')} className="pill h-10 whitespace-nowrap">
-            chillwave picks
-          </button>
+        <div className="mt-5 space-y-2">
+          <h2 className="sr-only">browse</h2>
+          {BROWSE_ROWS.map((row) => (
+            <div key={row.label} className="flex items-center gap-2">
+              <span className="meta w-16 shrink-0">{row.label}</span>
+              <div
+                className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1"
+                role="group"
+                aria-label={`browse by ${row.label}`}
+              >
+                {row.chips.map((chip) => (
+                  <button
+                    key={chip.label}
+                    onClick={() => {
+                      // Browse is all-videos, like mobile's category lists.
+                      // An explicit chip click is a fresh search, not a
+                      // tab-switch return, so drop the retained marker.
+                      setSearchFilter('all');
+                      setRetainedMarker(null);
+                      onSearchGenre(chip.query);
+                    }}
+                    className="pill h-9 shrink-0 whitespace-nowrap"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
 
         <section className="mt-6" aria-label="trending tracks">

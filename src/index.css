@@ -169,3 +169,19 @@
   .progress-track { background: var(--color-paper-3); border-radius: var(--radius-pill); }
   .progress-fill { background: var(--color-accent); border-radius: var(--radius-pill); }
 }
+
+@layer components {
+  /* Desktop PiP: compact always-on-top window. App adds .mini-window to
+     the root; everything but the player bar (and fixed overlays like
+     modals, the embed panel and toasts) hides, so the bar stays usable
+     at ~380x220. */
+  .mini-window > header,
+  .mini-window > div:not(.embed-player):not(.scrim),
+  .mini-window > nav { display: none; }
+  .mini-window { justify-content: flex-end; }
+  .mini-window .embed-player {
+    right: var(--space-xs);
+    bottom: 104px;
+    width: calc(100vw - var(--space-md));
+  }
+}

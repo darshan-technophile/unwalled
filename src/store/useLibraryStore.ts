@@ -7,6 +7,11 @@ import {
   downloadTrack,
   type LocalDownload,
 } from '../services/platform';
+import {
+  parseLocalFileName,
+  playbackRoute,
+  videoIdOf,
+} from '../utils/trackRouting';
 
 interface LibraryState {
   favorites: Track[];
@@ -58,15 +63,15 @@ function cleanTrack(track: Track): Track {
   return {
     ...track,
     duration: track.duration || 0,
+    // localPath is what makes a local/downloaded track playable
+    // offline; it must survive persist + migrate untouched.
+    localPath: track.localPath || undefined,
   };
 }
 
 /** Track metadata for a file found on disk with no library entry yet. */
 function trackFromLocalFile(file: LocalDownload): Track {
-  const base = file.name.replace(/\.[^.]+$/, '').replace(/\s*\[[A-Za-z0-9_-]{11}\]\s*$/, '');
-  const split = base.indexOf(' - ');
-  const artist = split > 0 ? base.slice(0, split).trim() : 'unknown artist';
-  const title = (split > 0 ? base.slice(split + 3) : base).trim() || file.name;
+  const { title, artist } = parseLocalFileName(file.name);
   return {
     id: file.videoId ? `yt_${file.videoId}` : `local-${file.path}`,
     title,
@@ -181,7 +186,15 @@ export const useLibraryStore = create<LibraryState>()(
         const downloadId = `dl-${track.id}`;
         const existing = get().downloads.find((d) => d.id === downloadId);
         if (existing?.status === 'completed' || existing?.status === 'downloading') return;
-        if (track.source === 'local') return;
+        const route = playbackRoute(track);
+        if (route.kind === 'local' || track.source === 'local') {
+          toast.info('this track is already a local file on this device');
+          return;
+        }
+        if (route.kind !== 'youtube') {
+          toast.error(route.reason);
+          return;
+        }
 
         const item: DownloadItem = {
           id: downloadId,
@@ -205,6 +218,7 @@ export const useLibraryStore = create<LibraryState>()(
           patch({
             status: 'completed',
             progress: 100,
+            track: { ...track, localPath: result.localPath },
             fileName: result.fileName,
             localPath: result.localPath,
             mimeType: result.mimeType,
@@ -243,14 +257,43 @@ export const useLibraryStore = create<LibraryState>()(
           const byPath = new Map(files.map((f) => [f.path, f]));
           const claimed = new Set<string>();
 
+          // A file on disk matches a library track by path, by the
+          // video id in its [videoid] name, or by the local-<path>
+          // id a plain local file was given when first discovered.
+          const fileForTrack = (track: Track): LocalDownload | undefined =>
+            (track.localPath && byPath.get(track.localPath)) ||
+            byVideoId.get(videoIdOf(track)) ||
+            (track.id.startsWith('local-')
+              ? byPath.get(track.id.slice('local-'.length))
+              : undefined);
+
+          // Stamp the on-disk path onto every copy of the track so
+          // favorites/playlists/history play the file, not the stream
+          // (and a plain local mp3 never reaches the daemon as an id).
+          const stamp = (track: Track): Track => {
+            const file = fileForTrack(track);
+            if (!file) return track;
+            return track.localPath === file.path
+              ? track
+              : { ...track, localPath: file.path };
+          };
+
+          const favorites = state.favorites.map(stamp);
+          const playlists = state.playlists.map((pl) => ({
+            ...pl,
+            tracks: pl.tracks.map(stamp),
+          }));
+          const history = state.history.map(stamp);
+
           const downloads = state.downloads.map((d) => {
             if (d.status === 'downloading' || d.status === 'pending') return d;
-            const videoId = d.track.sourceId || d.track.id.replace(/^yt_/, '');
-            const file = (d.localPath && byPath.get(d.localPath)) || byVideoId.get(videoId);
+            const file =
+              (d.localPath && byPath.get(d.localPath)) || fileForTrack(d.track);
             if (file) {
               claimed.add(file.path);
               return {
                 ...d,
+                track: { ...d.track, localPath: file.path },
                 status: 'completed' as const,
                 progress: 100,
                 localPath: file.path,
@@ -263,14 +306,33 @@ export const useLibraryStore = create<LibraryState>()(
             if (d.status === 'completed' && d.localPath) {
               return {
                 ...d,
+                // Drop the stale path so a youtube track can stream
+                // again instead of pointing at a missing file.
+                track:
+                  d.track.localPath === d.localPath
+                    ? { ...d.track, localPath: undefined }
+                    : d.track,
                 status: 'error' as const,
                 progress: 0,
                 localPath: undefined,
-                error: 'the downloaded file is missing. download it again.',
+                error:
+                  d.track.source === 'local'
+                    ? 'the local file is missing. rescan or remove it.'
+                    : 'the downloaded file is missing. download it again.',
               };
             }
             return d;
           });
+
+          const mimeFor = (name: string): string => {
+            const ext = name.split('.').pop()?.toLowerCase();
+            if (ext === 'mp3') return 'audio/mpeg';
+            if (ext === 'flac') return 'audio/flac';
+            if (ext === 'ogg' || ext === 'opus') return 'audio/ogg';
+            if (ext === 'wav') return 'audio/wav';
+            if (ext === 'webm') return 'audio/webm';
+            return 'audio/mp4';
+          };
 
           const discovered = files
             .filter((f) => !claimed.has(f.path))
@@ -283,14 +345,19 @@ export const useLibraryStore = create<LibraryState>()(
                 progress: 100,
                 fileName: file.name,
                 localPath: file.path,
-                mimeType: 'audio/mp4',
+                mimeType: mimeFor(file.name),
                 fileSizeBytes: file.size || undefined,
                 fileSize: file.size ? formatBytes(file.size) : undefined,
               };
             })
             .filter((item) => !downloads.some((d) => d.id === item.id));
 
-          return { downloads: [...discovered, ...downloads] };
+          return {
+            favorites,
+            playlists,
+            history,
+            downloads: [...discovered, ...downloads],
+          };
         });
       },
 
@@ -362,8 +429,13 @@ export const useLibraryStore = create<LibraryState>()(
             .filter((d: DownloadItem) => isPlayableTrack(d?.track))
             .map((d: DownloadItem) =>
               // Downloads recorded before real downloading existed have no
-              // bytes behind them; mark them for a fresh download.
-              d.status === 'completed' && !d.fileSizeBytes
+              // bytes behind them; mark them for a fresh download. A
+              // local file (localPath set) is real even with no recorded
+              // size: the next folder scan fills the size in.
+              d.status === 'completed' &&
+              !d.fileSizeBytes &&
+              !d.localPath &&
+              !d.track.localPath
                 ? { ...d, status: 'error' as const, progress: 0, error: 'download again to save this track' }
                 : d.status === 'downloading'
                   ? { ...d, status: 'error' as const, progress: 0, error: 'download was interrupted' }

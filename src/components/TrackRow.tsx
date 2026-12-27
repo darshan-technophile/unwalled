@@ -4,6 +4,8 @@ import type { Track } from '../types/nuclear';
 import { formatDuration } from '../utils/audioMath';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { useLibraryStore } from '../store/useLibraryStore';
+import { useSettingsStore } from '../store/useSettingsStore';
+import { isLocalTrack } from '../utils/trackRouting';
 import { toast } from 'sonner';
 
 interface TrackRowProps {
@@ -32,6 +34,9 @@ export const TrackRow: React.FC<TrackRowProps> = ({
   const isFavorite = useLibraryStore((s) => s.isFavorite(track.id));
   const startDownload = useLibraryStore((s) => s.startDownload);
   const isDownloaded = useLibraryStore((s) => s.isDownloaded(track.id));
+  const miniPlayerMode = useSettingsStore((s) => s.miniPlayerMode);
+  const local = isLocalTrack(track);
+  const downloadBlocked = local || isDownloaded || miniPlayerMode;
 
   const [thumbError, setThumbError] = useState(false);
   useEffect(() => {
@@ -154,13 +159,28 @@ export const TrackRow: React.FC<TrackRowProps> = ({
 
         <button
           onClick={() => {
+            if (local || isDownloaded) {
+              toast.info(`"${track.title}" is already a local file on this device`);
+              return;
+            }
+            if (miniPlayerMode) {
+              toast.info('downloads are off in mini player mode — turn it off in settings to download');
+              return;
+            }
             startDownload(track);
-            toast.info(isDownloaded ? `"${track.title}" is already downloaded` : `downloading "${track.title}"`);
+            toast.info(`downloading "${track.title}"`);
           }}
           aria-label={`Download "${track.title}"`}
+          aria-disabled={downloadBlocked}
           data-active={isDownloaded}
-          className="icon-btn h-11 w-9 min-w-9 sm:h-10 sm:w-10 sm:min-w-10"
-          title={isDownloaded ? 'downloaded, available offline' : 'download track'}
+          className={`icon-btn h-11 w-9 min-w-9 sm:h-10 sm:w-10 sm:min-w-10 ${downloadBlocked && !isDownloaded ? 'opacity-40' : ''}`}
+          title={
+            local || isDownloaded
+              ? 'already a local file, available offline'
+              : miniPlayerMode
+                ? 'downloads are off in mini player mode'
+                : 'download track'
+          }
         >
           <Download className="h-4 w-4" />
         </button>

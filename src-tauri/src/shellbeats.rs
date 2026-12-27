@@ -45,6 +45,66 @@ impl Daemon {
         let _ = self.app.set(app);
     }
 
+    /// Stop playback and, if this app instance spawned the daemon,
+    /// shut it down so no orphan daemon/mpv keeps playing after the
+    /// window closes. Synchronous and bounded (called from Tauri
+    /// close/exit handlers): never hangs exit if the daemon is dead.
+    /// A pre-existing daemon (reused socket, e.g. the user's own
+    /// Shellbeats) only gets `stop`, never `shutdown`. Idempotent:
+    /// the connection is taken, later calls are no-ops.
+    pub fn shutdown_blocking(&self) {
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            // A request may briefly hold the lock; wait a little, then
+            // give up rather than hang exit.
+            let mut guard = None;
+            for _ in 0..50 {
+                match self.conn.try_lock() {
+                    Ok(g) => {
+                        guard = Some(g);
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
+            let Some(mut guard) = guard else { return };
+            let Some(mut conn) = guard.take() else { return };
+            drop(guard);
+
+            let spawned = conn.child.is_some();
+            let _ = conn
+                .writer
+                .set_write_timeout(Some(Duration::from_millis(500)));
+            let stop_id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = writeln!(conn.writer, "{}", json!({"id": stop_id, "cmd": "stop"}));
+            if spawned {
+                let shutdown_id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+                let _ = writeln!(
+                    conn.writer,
+                    "{}",
+                    json!({"id": shutdown_id, "cmd": "shutdown"})
+                );
+            }
+            let _ = conn.writer.flush();
+            drop(conn.writer);
+
+            if let Some(mut child) = conn.child.take() {
+                // Daemon exits its loop and quits mpv on `shutdown`;
+                // give it a moment, then make sure it is gone.
+                for _ in 0..40 {
+                    match child.try_wait() {
+                        Ok(Some(_)) => return,
+                        Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                        Err(_) => return,
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
     fn socket_path(&self) -> std::path::PathBuf {
         if let Ok(p) = std::env::var("UNWALLED_SHELLBEATS_SOCKET") {
             if !p.is_empty() {

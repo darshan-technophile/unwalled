@@ -10,9 +10,42 @@ import {
   Globe,
   Radio,
   Check,
+  Star,
+  Instagram,
+  MoonStar,
 } from 'lucide-react';
 import { useLibraryStore } from '../../store/useLibraryStore';
+import { ACCENTS, useSettingsStore } from '../../store/useSettingsStore';
+import { openExternal } from '../../services/platform';
 import { toast } from 'sonner';
+
+const Toggle: React.FC<{
+  label: string;
+  desc: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}> = ({ label, desc, checked, onChange }) => (
+  <div className="flex items-center gap-3">
+    <div className="min-w-0 flex-1">
+      <p className="font-display text-sm font-medium lowercase text-ink">{label}</p>
+      <p className="text-xs text-muted">{desc}</p>
+    </div>
+    <button
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      data-active={checked}
+      onClick={() => onChange(!checked)}
+      className="pill min-h-10 shrink-0 px-4"
+    >
+      {checked ? 'on' : 'off'}
+    </button>
+  </div>
+);
+
+function openLink(url: string) {
+  void openExternal(url).catch(() => toast.error('could not open that link'));
+}
 
 export const SettingsView: React.FC = () => {
   const settings = useLibraryStore((s) => s.settings);
@@ -20,6 +53,15 @@ export const SettingsView: React.FC = () => {
   const exportLibrary = useLibraryStore((s) => s.exportLibrary);
   const importLibrary = useLibraryStore((s) => s.importLibrary);
   const clearHistory = useLibraryStore((s) => s.clearHistory);
+
+  const accentId = useSettingsStore((s) => s.accentId);
+  const setAccentId = useSettingsStore((s) => s.setAccentId);
+  const sponsorBlock = useSettingsStore((s) => s.sponsorBlock);
+  const setSponsorBlock = useSettingsStore((s) => s.setSponsorBlock);
+  const autoplayRelated = useSettingsStore((s) => s.autoplayRelated);
+  const setAutoplayRelated = useSettingsStore((s) => s.setAutoplayRelated);
+  const miniPlayerMode = useSettingsStore((s) => s.miniPlayerMode);
+  const setMiniPlayerMode = useSettingsStore((s) => s.setMiniPlayerMode);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -140,18 +182,59 @@ export const SettingsView: React.FC = () => {
 
           <div className="hairline border-t pt-5">
             <label className="label">accent</label>
-            <div className="flex items-center gap-3">
-              <span
-                className="h-10 w-10 shrink-0 rounded-pill"
-                style={{ backgroundColor: 'var(--color-accent)' }}
-                aria-hidden="true"
-              />
-              <div className="min-w-0">
-                <p className="font-display text-sm font-medium lowercase text-ink">ultraviolet</p>
-                <p className="text-xs text-muted">one violet accent across the whole app.</p>
-              </div>
+            <p className="mb-3 text-sm text-muted">
+              ultraviolet is the house colour; the rest are guests.
+            </p>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="accent colour">
+              {ACCENTS.map((accent) => (
+                <button
+                  key={accent.id}
+                  role="radio"
+                  aria-checked={accentId === accent.id}
+                  onClick={() => setAccentId(accent.id)}
+                  className="pill min-h-11 px-3 sm:min-h-10"
+                  data-active={accentId === accent.id}
+                  title={accent.label}
+                >
+                  <span
+                    className="h-4 w-4 shrink-0 rounded-pill"
+                    style={{ backgroundColor: accent.swatch }}
+                    aria-hidden="true"
+                  />
+                  {accent.label}
+                  {accentId === accent.id && <Check className="h-4 w-4 shrink-0" />}
+                </button>
+              ))}
             </div>
           </div>
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <h3 className="flex items-center gap-2 font-display text-base font-medium lowercase text-ink">
+          <MoonStar className="h-4 w-4 text-accent" />
+          playback
+        </h3>
+
+        <div className="panel space-y-5 p-4 sm:p-5">
+          <Toggle
+            label="sponsorblock"
+            desc="skip sponsor, intro, outro and non-music sections when the community has marked them."
+            checked={sponsorBlock}
+            onChange={setSponsorBlock}
+          />
+          <Toggle
+            label="autoplay related songs"
+            desc="when the queue ends, keep going with related songs instead of stopping."
+            checked={autoplayRelated}
+            onChange={setAutoplayRelated}
+          />
+          <Toggle
+            label="mini player"
+            desc="play through a youtube embed instead of the stream engine. gets past walls the engine cannot, but downloads and the equalizer sit it out, and downloaded files still play normally."
+            checked={miniPlayerMode}
+            onChange={setMiniPlayerMode}
+          />
         </div>
       </div>
 
@@ -213,6 +296,22 @@ export const SettingsView: React.FC = () => {
           music without paywalls, streaming from youtube with a working equalizer, synced lyrics and real downloads.
           your library stays on this device.
         </p>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            onClick={() => openLink('https://github.com/darshan-technophile/unwalled')}
+            className="btn min-h-11 hover:bg-paper-3 sm:min-h-10"
+          >
+            <Star className="h-4 w-4" />
+            leave a star on github
+          </button>
+          <button
+            onClick={() => openLink('https://www.instagram.com/darsh.ml')}
+            className="btn min-h-11 hover:bg-paper-3 sm:min-h-10"
+          >
+            <Instagram className="h-4 w-4" />
+            @darsh.ml
+          </button>
+        </div>
       </div>
     </div>
   );

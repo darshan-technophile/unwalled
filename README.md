@@ -30,7 +30,20 @@ Landing page with download buttons: https://unwalled.vercel.app
 ## features
 
 - **search and stream** — search YouTube or paste a YouTube link, play full
-  tracks, browse trending on the home screen
+  tracks, browse trending plus style/language/artist chips on the home
+  screen. all-videos / songs / music-videos filter, load-more results,
+  recent searches and autocomplete that remember what you typed
+- **queue extras** — play next, shuffle, repeat, sleep timer, and autoplay
+  related songs when the queue runs out (toggle in settings)
+- **folder + playlist import** — point it at a folder of your own files
+  (mp3/m4a/flac/…, subfolders included) and it becomes a playlist that
+  actually plays; or paste a public Spotify / Apple Music / YouTube
+  playlist link, or import a JSON/CSV/M3U file — tracks are matched on
+  YouTube with progress shown, and anything unmatched is named, not hidden
+- **mini player + sponsorblock** — optional in-app YouTube embed player
+  (auto-offered when YouTube walls the stream; downloads/EQ pause in that
+  mode), a compact always-on-top mini window, and optional SponsorBlock
+  skipping of sponsor/intro/outro segments
 - **a real 5-band equalizer** — the EQ is mpv audio filters in the
   Shellbeats engine (the visualizer has no analyser feed from mpv and
   is labelled unavailable, never faked)
@@ -39,11 +52,18 @@ Landing page with download buttons: https://unwalled.vercel.app
 - **downloads are real files** — Shellbeats saves `.mp3` files to
   `~/Music/shellbeats/` (`Title_[videoid].mp3`, shared with the
   Shellbeats TUI). Offline playback in the app; the file is yours to
-  play anywhere
+  play anywhere. drop your own audio files in there too — plain
+  `Artist - Title.mp3` with no video id in the name plays fine, and the
+  downloads view has a rescan button
 - **playlists, favorites, queue, history** — your library lives on your
   device, not in somebody else's cloud
+- **shows up like youtube does** — proper mpris media controls, so the
+  song, artwork and play/pause/next buttons appear in the gnome/kde
+  media widget and notification shade, and keyboard media keys and
+  playerctl just work
 - **no ads, no account** — open the app, search, press play
-- **light and dark** — lavender by day, violet-black by night; sidebar on
+- **light and dark** — lavender by day, violet-black by night, 7 accent
+  colours in settings (ultraviolet is the house colour); sidebar on
   desktop, bottom tab bar and compact player on your phone
 
 ## download
@@ -103,7 +123,8 @@ sudo apt install ./Unwalled-linux-arm64.deb
 through Shellbeats + mpv + yt-dlp. The `.deb` declares the runtime
 packages (`mpv ffmpeg curl libncursesw6 libcurl4 libcjson1`) and apt
 pulls them in; Shellbeats manages its own yt-dlp copy in
-`~/.shellbeats/bin/`. For the AppImage, install them once:
+`~/.shellbeats/bin/` (standalone binary, no system Python needed).
+For the AppImage, install them once:
 
 ```bash
 sudo apt install mpv ffmpeg curl libncursesw6 libcurl4 libcjson1

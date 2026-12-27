@@ -15,7 +15,9 @@ interface PlayerState {
   currentIndex: number;
   isBuffering: boolean;
   playbackError: string | null;
-  
+  /** Epoch ms when the sleep timer pauses playback, or null when off. */
+  sleepEndsAt: number | null;
+
   // UI Panels
   isQueueOpen: boolean;
   isLyricsOpen: boolean;
@@ -47,6 +49,13 @@ interface PlayerState {
   setDuration: (duration: number) => void;
   setIsBuffering: (buffering: boolean) => void;
   setPlaybackError: (error: string | null) => void;
+  /** Minutes from now, or null to cancel. Engine enforces the pause. */
+  setSleepTimer: (minutes: number | null) => void;
+  /**
+   * Append autoplay-related tracks and advance to the first of them.
+   * Returns false (changing nothing) when there is nothing to add.
+   */
+  appendAutoplay: (tracks: Track[]) => boolean;
   
   // Panels
   toggleQueueOpen: () => void;
@@ -79,6 +88,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentIndex: -1,
   isBuffering: false,
   playbackError: null,
+  sleepEndsAt: null,
 
   isQueueOpen: false,
   isLyricsOpen: false,
@@ -282,6 +292,34 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   setIsBuffering: (isBuffering) => set({ isBuffering }),
   setPlaybackError: (playbackError) => set({ playbackError }),
+
+  setSleepTimer: (minutes) =>
+    set({
+      sleepEndsAt:
+        minutes !== null && minutes > 0 ? Date.now() + minutes * 60_000 : null,
+    }),
+
+  appendAutoplay: (tracks) => {
+    if (tracks.length === 0) return false;
+    const state = get();
+    const items: QueueItem[] = tracks.map((track) => ({
+      track,
+      queueId: `${track.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    }));
+    const queue = [...state.queue, ...items];
+    const nextIndex = state.queue.length;
+    set({
+      queue,
+      currentIndex: nextIndex,
+      currentTrack: queue[nextIndex].track,
+      currentTime: 0,
+      duration: queue[nextIndex].track.duration || 0,
+      isPlaying: true,
+      isBuffering: true,
+      playbackError: null,
+    });
+    return true;
+  },
 
   toggleQueueOpen: () => set((s) => ({ isQueueOpen: !s.isQueueOpen })),
   toggleLyricsOpen: () => set((s) => ({ isLyricsOpen: !s.isLyricsOpen })),

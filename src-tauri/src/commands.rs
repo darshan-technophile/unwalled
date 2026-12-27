@@ -8,6 +8,13 @@
 //! - delete_download{path}
 //! - open_downloads_folder{}
 //! - downloads_dir{} -> path string
+//! - sb_play_local{path, title} -> {ok, local, path}
+//! - search_suggestions{query} -> string[] (best-effort, [] on failure)
+//! - fetch_url_text{url} -> page text (public pages, ~4 MB cap)
+//! - scan_folder{path} -> ScannedLocalFile[] (recursive, 500 cap)
+//! - set_mini_window{on} / open_external{url} (github/instagram only)
+//! - mpris_update{update} -> () (media-controls state to D-Bus;
+//!   controls come back as `mpris-control` events, see mpris.rs)
 //! All JSON is camelCase; errors reject with a human-readable string.
 //!
 //! Linux-only: search/trending/downloads and all playback go through
@@ -20,7 +27,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +44,87 @@ struct DownloadProgress {
     video_id: String,
     downloaded: u64,
     total: u64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScannedLocalFile {
+    pub path: String,
+    pub name: String,
+    pub title: String,
+    pub artist: String,
+    pub size: u64,
+}
+
+/// Audio containers the local library recognises. Mirrors
+/// AUDIO_EXTENSIONS in src/utils/trackRouting.ts; keep in sync.
+const AUDIO_EXTENSIONS: [&str; 10] = [
+    "mp3", "m4a", "mp4", "webm", "ogg", "opus", "flac", "wav", "aac", "mkv",
+];
+
+const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
+    (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+fn is_audio_path(path: &Path) -> bool {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) => AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()),
+        None => false,
+    }
+}
+
+/// Same rule as the daemon's is_valid_video_id: 11 chars [A-Za-z0-9_-].
+fn is_valid_video_id(id: &str) -> bool {
+    id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn require_video_id(id: &str) -> Result<(), String> {
+    if is_valid_video_id(id) {
+        Ok(())
+    } else {
+        Err(format!(
+            "'{id}' is not a valid video id, so it cannot be streamed or downloaded. \
+             local files play from disk instead."
+        ))
+    }
+}
+
+/// "Artist - Title [videoid].mp3" -> ("Title", "Artist").
+/// Mirrors parseLocalFileName in src/utils/trackRouting.ts.
+fn parse_local_file_name(name: &str) -> (String, String) {
+    let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
+    let mut cleaned = stem.trim();
+    if cleaned.ends_with(']') {
+        if let Some(open) = cleaned.rfind('[') {
+            let inner = &cleaned[open + 1..cleaned.len() - 1];
+            if is_valid_video_id(inner) {
+                cleaned = cleaned[..open].trim_end().trim_end_matches('_').trim_end();
+            }
+        }
+    }
+    match cleaned.split_once(" - ") {
+        Some((artist, title)) if !artist.trim().is_empty() && !title.trim().is_empty() => {
+            (title.trim().to_string(), artist.trim().to_string())
+        }
+        _ if !cleaned.is_empty() => (cleaned.to_string(), "unknown artist".to_string()),
+        _ => (name.to_string(), "unknown artist".to_string()),
+    }
+}
+
+/// Percent-encode a query component (RFC 3986 unreserved set kept).
+fn url_encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 #[tauri::command]
@@ -153,6 +241,7 @@ pub async fn download_track(
     title: String,
     artist: String,
 ) -> Result<String, String> {
+    require_video_id(&video_id)?;
     daemon_download(&app, &state, &video_id, &title, &artist).await
 }
 
@@ -312,12 +401,7 @@ pub async fn list_downloads(
             continue;
         }
         let name = entry.name.clone();
-        let lower = name.to_lowercase();
-        if !(lower.ends_with(".m4a")
-            || lower.ends_with(".webm")
-            || lower.ends_with(".mp3")
-            || lower.ends_with(".ogg"))
-        {
+        if !is_audio_path(&path) {
             continue;
         }
         let metadata = match std::fs::metadata(&entry.path) {
@@ -387,6 +471,9 @@ pub async fn sb_play(
     title: String,
     playlist: Option<String>,
 ) -> Result<Value, String> {
+    // Defense in depth: a local-<path> id must never reach the daemon
+    // as a video_id (that was the "invalid video id" local-mp3 bug).
+    require_video_id(&video_id)?;
     state
         .shellbeats
         .request(
@@ -515,6 +602,7 @@ pub async fn sb_playlist_add(
     title: String,
     duration: u64,
 ) -> Result<Value, String> {
+    require_video_id(&video_id)?;
     state
         .shellbeats
         .request(
@@ -528,4 +616,263 @@ pub async fn sb_playlist_add(
             Duration::from_secs(30),
         )
         .await
+}
+
+// --- Local playback, suggestions, page fetch, folder scan, window ----
+
+/// Play a local audio file through the daemon's play_local{path,title}.
+/// The daemon answers a bare {ok:true}; normalise to the same shape
+/// sb_play returns ({ok, local, path}) so the frontend sees one shape.
+#[tauri::command]
+pub async fn sb_play_local(
+    state: State<'_, AppState>,
+    path: String,
+    title: String,
+) -> Result<Value, String> {
+    let file = PathBuf::from(&path);
+    if !file.is_file() {
+        return Err(format!("that local file no longer exists: {path}"));
+    }
+    if !is_audio_path(&file) {
+        return Err(format!("that file is not a supported audio file: {path}"));
+    }
+    state
+        .shellbeats
+        .request(
+            "play_local",
+            json!({ "path": path, "title": title }),
+            Duration::from_secs(30),
+        )
+        .await?;
+    Ok(json!({ "ok": true, "local": true, "path": path }))
+}
+
+/// Search-as-you-type suggestions from YouTube's suggest endpoint.
+/// Best-effort: every failure is an empty list, never an error the
+/// search box has to handle.
+#[tauri::command]
+pub async fn search_suggestions(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<String>, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let url = format!(
+        "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q={}",
+        url_encode_component(query)
+    );
+    let resp = match state
+        .http
+        .get(&url)
+        .header("User-Agent", BROWSER_UA)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => r,
+        _ => return Ok(Vec::new()),
+    };
+    // Shape: ["query", ["suggestion", ...], ...]
+    let body: Value = match resp.json().await {
+        Ok(v) => v,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mut out: Vec<String> = Vec::new();
+    if let Some(items) = body.get(1).and_then(Value::as_array) {
+        for item in items {
+            if let Some(s) = item.as_str() {
+                let s = s.trim();
+                if !s.is_empty() && !out.iter().any(|o| o == s) {
+                    out.push(s.to_string());
+                }
+            }
+            if out.len() >= 8 {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Fetch a public page as text for playlist import (public
+/// Spotify/Apple/YouTube pages). No cookies or auth are sent, so
+/// login-walled pages return their public shell. Capped at ~4 MB.
+#[tauri::command]
+pub async fn fetch_url_text(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<String, String> {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+        return Err("only http(s) links can be imported".to_string());
+    }
+    let mut resp = state
+        .http
+        .get(&url)
+        .header("User-Agent", BROWSER_UA)
+        .header("Accept", "text/html,application/xhtml+xml")
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| format!("could not fetch that link: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!(
+            "that link answered {} ({}), so there is nothing to import",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or("error")
+        ));
+    }
+    const MAX_BYTES: usize = 4 * 1024 * 1024;
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("could not read that page: {e}"))?
+    {
+        if buf.len() + chunk.len() > MAX_BYTES {
+            return Err("that page is too large to import (over 4 MB)".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Recursively scan a folder for audio files (std fs only, capped at
+/// 500 files, hidden directories skipped, symlinked dirs not followed
+/// so a link cycle cannot loop the scan).
+#[tauri::command]
+pub async fn scan_folder(path: String) -> Result<Vec<ScannedLocalFile>, String> {
+    let expanded = if path == "~" {
+        std::env::var("HOME").unwrap_or_else(|_| path.clone())
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        match std::env::var("HOME") {
+            Ok(home) => format!("{home}/{rest}"),
+            Err(_) => path.clone(),
+        }
+    } else {
+        path.clone()
+    };
+    let root = PathBuf::from(&expanded);
+    if !root.is_dir() {
+        return Err(format!("that folder does not exist: {expanded}"));
+    }
+    const MAX_FILES: usize = 500;
+    let mut found: Vec<ScannedLocalFile> = Vec::new();
+    let mut stack: Vec<PathBuf> = vec![root];
+    while let Some(dir) = stack.pop() {
+        if found.len() >= MAX_FILES {
+            break;
+        }
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            if found.len() >= MAX_FILES {
+                break;
+            }
+            let entry_path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let file_type = match entry.file_type() {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
+            if file_type.is_dir() {
+                if !name.starts_with('.') {
+                    stack.push(entry_path);
+                }
+            } else if (file_type.is_file() || file_type.is_symlink())
+                && !name.starts_with('.')
+                && is_audio_path(&entry_path)
+                && entry_path.is_file()
+            {
+                let size = std::fs::metadata(&entry_path).map(|m| m.len()).unwrap_or(0);
+                let (title, artist) = parse_local_file_name(&name);
+                found.push(ScannedLocalFile {
+                    path: entry_path.to_string_lossy().into_owned(),
+                    name,
+                    title,
+                    artist,
+                    size,
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(found)
+}
+
+/// Mini player window: shrink + always-on-top, or restore the
+/// tauri.conf.json default size (1280x800, min 360x600). The frontend
+/// owns remembering that mini mode is on; Rust just applies it.
+#[tauri::command]
+pub async fn set_mini_window(app: AppHandle, on: bool) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or("the main window is not available")?;
+    if on {
+        window
+            .set_min_size(Some(LogicalSize::new(320.0, 180.0)))
+            .map_err(|e| format!("could not shrink the window: {e}"))?;
+        window
+            .set_size(LogicalSize::new(380.0, 220.0))
+            .map_err(|e| format!("could not shrink the window: {e}"))?;
+        window
+            .set_always_on_top(true)
+            .map_err(|e| format!("could not keep the window on top: {e}"))?;
+        // Best-effort bottom-right placement; a WM may ignore it.
+        if let Ok(Some(monitor)) = window.current_monitor() {
+            let scale = monitor.scale_factor();
+            let size = monitor.size();
+            let x = size.width as f64 / scale - 380.0 - 16.0;
+            let y = size.height as f64 / scale - 220.0 - 16.0;
+            if x > 0.0 && y > 0.0 {
+                let _ = window.set_position(LogicalPosition::new(x, y));
+            }
+        }
+    } else {
+        window
+            .set_always_on_top(false)
+            .map_err(|e| format!("could not restore the window: {e}"))?;
+        window
+            .set_min_size(Some(LogicalSize::new(360.0, 600.0)))
+            .map_err(|e| format!("could not restore the window: {e}"))?;
+        window
+            .set_size(LogicalSize::new(1280.0, 800.0))
+            .map_err(|e| format!("could not restore the window: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Open a leave-a-star / follow link in the system browser. Only the
+/// project's own GitHub and Instagram prefixes are allowed; this is
+/// not a general-purpose URL opener.
+#[tauri::command]
+pub async fn open_external(url: String) -> Result<(), String> {
+    const ALLOWED: [&str; 2] = ["https://github.com/", "https://www.instagram.com/"];
+    if !ALLOWED.iter().any(|prefix| url.starts_with(prefix)) {
+        return Err("that link cannot be opened from here".to_string());
+    }
+    std::process::Command::new("xdg-open")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| format!("could not open the link: {e}"))?;
+    Ok(())
+}
+
+/// Push playback state to the MPRIS player (metadata, status,
+/// position) so the desktop media widget / media keys / playerctl
+/// track the app. Fire-and-forget: registration or D-Bus failures
+/// are logged in mpris.rs and never reject into playback code.
+#[tauri::command]
+pub async fn mpris_update(
+    app: AppHandle,
+    state: State<'_, crate::mpris::MprisShared>,
+    update: crate::mpris::MprisUpdate,
+) -> Result<(), String> {
+    state.update(|| crate::mpris_handler(app.clone()), &update);
+    Ok(())
 }

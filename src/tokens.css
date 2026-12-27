@@ -105,3 +105,22 @@
   --color-success: oklch(72% 0.12 150);
   --shadow-card: 0 1px 2px oklch(8% 0.02 290 / 0.4);
 }
+
+/* Accent presets (mobile ui/Theme.kt ACCENTS). Ultraviolet is the base
+   token set above; the other six override only the accent vars.
+   Light: primary = preset hex, soft = mix toward white (mobile
+   primaryContainer). Dark: primary = mix toward white 35%, soft =
+   mix toward black 55%, ink = mix toward black 75% — same mixes as
+   mobile schemeWithAccent. App sets data-accent on <html>. */
+:root[data-accent="teal"] { --color-accent: #0d9488; --color-accent-deep: #0b7970; --color-accent-soft: #cae7e5; --color-focus: #0d9488; }
+.dark[data-accent="teal"] { --color-accent: #62b9b2; --color-accent-deep: #539d97; --color-accent-soft: #06433d; --color-accent-ink: #032522; --color-focus: #62b9b2; }
+:root[data-accent="rose"] { --color-accent: #e11d48; --color-accent-deep: #b8183b; --color-accent-soft: #f8cdd7; --color-focus: #e11d48; }
+.dark[data-accent="rose"] { --color-accent: #ec6c88; --color-accent-deep: #c95c74; --color-accent-soft: #650d20; --color-accent-ink: #380712; --color-focus: #ec6c88; }
+:root[data-accent="amber"] { --color-accent: #d97706; --color-accent-deep: #b26205; --color-accent-soft: #f7e1c8; --color-focus: #d97706; }
+.dark[data-accent="amber"] { --color-accent: #e6a75d; --color-accent-deep: #c48e4f; --color-accent-soft: #623603; --color-accent-ink: #361e02; --color-focus: #e6a75d; }
+:root[data-accent="green"] { --color-accent: #16a34a; --color-accent-deep: #12863d; --color-accent-soft: #ccebd7; --color-focus: #16a34a; }
+.dark[data-accent="green"] { --color-accent: #68c389; --color-accent-deep: #58a674; --color-accent-soft: #0a4921; --color-accent-ink: #062912; --color-focus: #68c389; }
+:root[data-accent="blue"] { --color-accent: #2563eb; --color-accent-deep: #1e51c1; --color-accent-soft: #cfddfb; --color-focus: #2563eb; }
+.dark[data-accent="blue"] { --color-accent: #719af2; --color-accent-deep: #6083ce; --color-accent-soft: #112d6a; --color-accent-ink: #09193b; --color-focus: #719af2; }
+:root[data-accent="pink"] { --color-accent: #db2777; --color-accent-deep: #b42062; --color-accent-soft: #f7cfe1; --color-focus: #db2777; }
+.dark[data-accent="pink"] { --color-accent: #e873a7; --color-accent-deep: #c5628e; --color-accent-soft: #631236; --color-accent-ink: #370a1e; --color-focus: #e873a7; }

@@ -1,7 +1,8 @@
-import React from 'react';
-import { Plus, ListMusic, Play, Trash2, DownloadCloud } from 'lucide-react';
+import React, { useState } from 'react';
+import { Plus, ListMusic, Play, Trash2, DownloadCloud, Import } from 'lucide-react';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { usePlayerStore } from '../../store/usePlayerStore';
+import { ImportModal } from '../ImportModal';
 import type { Playlist } from '../../types/nuclear';
 import { toast } from 'sonner';
 
@@ -17,6 +18,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
   const playlists = useLibraryStore((s) => s.playlists);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const exportLibrary = useLibraryStore((s) => s.exportLibrary);
+  const [showImport, setShowImport] = useState(false);
 
   const handlePlayPlaylist = (e: React.MouseEvent, pl: Playlist) => {
     e.stopPropagation();
@@ -63,6 +65,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             export json
           </button>
 
+          <button
+            onClick={() => setShowImport(true)}
+            className="btn min-h-11 sm:min-h-10"
+            title="import from a link, file or folder"
+          >
+            <Import className="h-4 w-4" />
+            import
+          </button>
+
           <button onClick={onOpenCreateModal} className="btn btn-primary min-h-11 sm:min-h-10">
             <Plus className="h-4 w-4" />
             create playlist
@@ -79,9 +90,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
           <p className="mt-1 max-w-sm text-sm text-muted">
             build your personal soundtrack and keep your tracks organised.
           </p>
-          <button onClick={onOpenCreateModal} className="btn btn-primary mt-4 min-h-11 sm:min-h-10">
-            create first playlist
-          </button>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button onClick={onOpenCreateModal} className="btn btn-primary min-h-11 sm:min-h-10">
+              create first playlist
+            </button>
+            <button onClick={() => setShowImport(true)} className="btn min-h-11 sm:min-h-10">
+              <Import className="h-4 w-4" />
+              import one instead
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
@@ -125,6 +142,10 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = ({
             </div>
           ))}
         </div>
+      )}
+
+      {showImport && (
+        <ImportModal isOpen onClose={() => setShowImport(false)} />
       )}
     </div>
   );

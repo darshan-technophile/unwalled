@@ -4,6 +4,22 @@
  * daemon. Tauri modules are imported dynamically.
  */
 import type { DownloadItem, Track } from '../types/nuclear';
+import {
+  isLocalTrack,
+  playbackRoute,
+  videoIdOf as routedVideoIdOf,
+} from '../utils/trackRouting';
+
+export {
+  AUDIO_EXTENSIONS,
+  isAudioPath,
+  isLocalTrack,
+  isValidVideoId,
+  parseLocalFileName,
+  playbackRoute,
+  type PlaybackRoute,
+  type RoutableTrack,
+} from '../utils/trackRouting';
 
 export interface LyricsResult {
   plainLyrics: string | null;
@@ -42,8 +58,12 @@ export function isTauri(): boolean {
   );
 }
 
+/**
+ * The track's valid YouTube video id, or '' when it has none.
+ * Never returns a `local-<path>` id (see utils/trackRouting).
+ */
 export function videoIdOf(track: Pick<Track, 'id' | 'sourceId'>): string {
-  return track.sourceId || track.id.replace(/^yt_/, '');
+  return routedVideoIdOf(track);
 }
 
 /** Playback is the Shellbeats daemon (mpv + yt-dlp). */
@@ -75,12 +95,25 @@ export interface ShellbeatsStatus {
   download_path?: string;
 }
 
+/**
+ * Play a track through the daemon. Local files go to the daemon's
+ * play_local (via sb_play_local); only a valid 11-char video id ever
+ * reaches sb_play. Anything else throws an honest error instead of
+ * sending a bad id the daemon would reject as "invalid video id".
+ */
 export async function sbPlay(track: Track): Promise<{ local: boolean }> {
-  return invoke('sb_play', {
-    videoId: videoIdOf(track),
-    title: track.title,
-    playlist: null,
-  });
+  const route = playbackRoute(track);
+  if (route.kind === 'local') {
+    return invoke('sb_play_local', { path: route.path, title: route.title });
+  }
+  if (route.kind === 'youtube') {
+    return invoke('sb_play', {
+      videoId: route.videoId,
+      title: route.title,
+      playlist: null,
+    });
+  }
+  throw new Error(route.reason);
 }
 
 export async function sbPause(paused?: boolean): Promise<void> {
@@ -185,7 +218,14 @@ export async function downloadTrack(
   track: Track,
   onProgress?: (progress: DownloadProgress) => void,
 ): Promise<DownloadResult> {
-  const videoId = videoIdOf(track);
+  const route = playbackRoute(track);
+  if (route.kind === 'local' || isLocalTrack(track)) {
+    throw new Error('this track is already a local file on this device.');
+  }
+  if (route.kind !== 'youtube') {
+    throw new Error(route.reason);
+  }
+  const videoId = route.videoId;
   const { listen } = await import('@tauri-apps/api/event');
   let lastDownloaded = 0;
   const unlisten = await listen<{ videoId: string; downloaded: number; total: number }>(
@@ -258,4 +298,126 @@ export async function downloadsDir(): Promise<string | null> {
 /** The file is already on disk; open its folder. */
 export async function saveDownloadToDevice(_item: DownloadItem): Promise<void> {
   await openDownloadsFolder();
+}
+
+/**
+ * Search-as-you-type suggestions (YouTube suggest endpoint, fetched
+ * natively to dodge CORS). Best-effort: any failure returns [] so the
+ * search box never breaks because suggestions did.
+ */
+export async function fetchSuggestions(query: string): Promise<string[]> {
+  if (!isTauri() || !query.trim()) return [];
+  try {
+    const results = await invoke<string[]>('search_suggestions', { query });
+    return Array.isArray(results) ? results.filter((s) => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Fetch a public web page as text (playlist import from public
+ * Spotify/Apple/YouTube pages). No cookies, no auth: pages that need
+ * a login will come back as their public shell and the caller must
+ * say so honestly.
+ */
+export async function fetchUrlText(url: string): Promise<string> {
+  if (!isTauri()) throw new Error('needs the desktop app');
+  return invoke<string>('fetch_url_text', { url });
+}
+
+export interface ScannedLocalFile {
+  path: string;
+  name: string;
+  title: string;
+  artist: string;
+  size: number;
+}
+
+/** Recursively scan a folder for audio files (capped in Rust). */
+export async function scanFolder(path: string): Promise<ScannedLocalFile[]> {
+  if (!isTauri()) throw new Error('folder scanning needs the desktop app');
+  const files = await invoke<any[]>('scan_folder', { path });
+  return (files || []).map((f) => ({
+    path: f.path,
+    name: f.name || fileNameOfPath(f.path || ''),
+    title: f.title || f.name || 'untitled track',
+    artist: f.artist || 'unknown artist',
+    size: Number(f.size || 0),
+  }));
+}
+
+/** Mini player: shrink the window, keep it on top (or restore). */
+export async function setMiniWindow(on: boolean): Promise<void> {
+  if (!isTauri()) return;
+  await invoke('set_mini_window', { on });
+}
+
+/** Open an external link (leave-a-star etc.) in the system browser. */
+export async function openExternal(url: string): Promise<void> {
+  if (isTauri()) {
+    await invoke('open_external', { url });
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+/**
+ * MPRIS media controls: the Rust side owns
+ * org.mpris.MediaPlayer2.unwalled on the session bus (GNOME/KDE
+ * media widget, notification shade, media keys, playerctl). The
+ * frontend pushes state with updateMpris and receives controls
+ * back via onMprisControl. Both are no-ops off-Tauri.
+ */
+export type MprisStatus = 'playing' | 'paused' | 'stopped';
+
+export interface MprisUpdate {
+  title: string | null;
+  artist: string | null;
+  album: string | null;
+  /** youtube thumbnail; null for local files (no fake art). */
+  artworkUrl: string | null;
+  durationSeconds: number;
+  positionSeconds: number;
+  status: MprisStatus;
+  canNext: boolean;
+  canPrevious: boolean;
+  /** 0..1, echoed to the mpris volume property. */
+  volume: number;
+}
+
+export interface MprisControl {
+  action:
+    | 'play'
+    | 'pause'
+    | 'toggle'
+    | 'next'
+    | 'previous'
+    | 'stop'
+    | 'seek'
+    | 'set-position'
+    | 'volume'
+    | 'raise'
+    | 'quit';
+  offsetSeconds?: number;
+  positionSeconds?: number;
+  volume?: number;
+}
+
+/** Push playback state to the mpris player; never throws. */
+export async function updateMpris(state: MprisUpdate): Promise<void> {
+  if (!isTauri()) return;
+  try {
+    await invoke('mpris_update', { update: state });
+  } catch {
+    // media controls are best-effort; playback must not care
+  }
+}
+
+/** Controls from media keys / shade buttons / playerctl. */
+export async function onMprisControl(
+  cb: (control: MprisControl) => void,
+): Promise<() => void> {
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<MprisControl>('mpris-control', (e) => cb(e.payload));
 }

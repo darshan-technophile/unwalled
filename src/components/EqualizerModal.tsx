@@ -1,7 +1,8 @@
 import React from 'react';
 import { X, Sliders, RotateCcw } from 'lucide-react';
 import { usePlayerStore, EQ_PRESETS } from '../store/usePlayerStore';
-import { audioEngine } from '../services/audioEngine';
+import { useSettingsStore } from '../store/useSettingsStore';
+import { audioEngine, isEmbedActive } from '../services/audioEngine';
 
 export const EqualizerModal: React.FC = () => {
   const isEqualizerOpen = usePlayerStore((s) => s.isEqualizerOpen);
@@ -10,6 +11,10 @@ export const EqualizerModal: React.FC = () => {
   const eqPreset = usePlayerStore((s) => s.eqPreset);
   const setEqBand = usePlayerStore((s) => s.setEqBand);
   const setEqPreset = usePlayerStore((s) => s.setEqPreset);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  // Re-render when mini player flips so the grey-out tracks reality.
+  useSettingsStore((s) => s.miniPlayerMode);
+  const embedActive = isEmbedActive(currentTrack);
 
   if (!isEqualizerOpen) return null;
 
@@ -49,14 +54,22 @@ export const EqualizerModal: React.FC = () => {
             </button>
           </div>
 
+          {embedActive && (
+            <p className="mb-5 rounded-card bg-accent-soft px-3 py-2 text-sm text-ink" role="note">
+              the mini player bypasses the audio engine, so the equalizer
+              cannot touch this track. turn mini player off to use it.
+            </p>
+          )}
+
           {/* presets */}
-          <div className="mb-5">
+          <div className={`mb-5 ${embedActive ? 'pointer-events-none opacity-50' : ''}`} aria-disabled={embedActive}>
             <span className="label">presets</span>
             <div className="flex flex-wrap gap-1.5">
               {Object.keys(EQ_PRESETS).map((preset) => (
                 <button
                   key={preset}
                   onClick={() => handlePresetChange(preset)}
+                  disabled={embedActive}
                   className="pill"
                   data-active={eqPreset === preset}
                 >
@@ -68,7 +81,7 @@ export const EqualizerModal: React.FC = () => {
           </div>
 
           {/* sliders */}
-          <div className="panel mb-5 grid grid-cols-5 gap-2 overflow-hidden p-4 sm:gap-3 sm:p-5">
+          <div className={`panel mb-5 grid grid-cols-5 gap-2 overflow-hidden p-4 sm:gap-3 sm:p-5 ${embedActive ? 'pointer-events-none opacity-50' : ''}`} aria-disabled={embedActive}>
             {eqBands.map((gain, i) => (
               <div key={i} className="flex min-w-0 flex-col items-center">
                 <span className="mb-2 font-display text-xs font-medium text-accent">
@@ -82,6 +95,7 @@ export const EqualizerModal: React.FC = () => {
                     min="-12"
                     max="12"
                     step="1"
+                    disabled={embedActive}
                     value={gain}
                     onChange={(e) =>
                       handleBandChange(i as 0 | 1 | 2 | 3 | 4, parseInt(e.target.value, 10))
@@ -107,7 +121,7 @@ export const EqualizerModal: React.FC = () => {
               <span className="text-xs text-muted">biquad filter engine active</span>
             </div>
 
-            <button onClick={() => handlePresetChange('Flat')} className="btn btn-quiet">
+            <button onClick={() => handlePresetChange('Flat')} disabled={embedActive} className="btn btn-quiet">
               <RotateCcw className="h-4 w-4" />
               <span>reset to flat</span>
             </button>

@@ -14,6 +14,7 @@ import { Sidebar } from './components/Sidebar';
 import { MobileTabBar } from './components/MobileTabBar';
 import { TopHeader } from './components/TopHeader';
 import { PlayerBar } from './components/PlayerBar';
+import { EmbedPlayer } from './components/EmbedPlayer';
 import { QueueDrawer } from './components/QueueDrawer';
 import { Visualizer } from './components/Visualizer';
 import { EqualizerModal } from './components/EqualizerModal';
@@ -29,6 +30,7 @@ import { DownloadsView } from './components/views/DownloadsView';
 import { SettingsView } from './components/views/SettingsView';
 
 import { useLibraryStore } from './store/useLibraryStore';
+import { useSettingsStore } from './store/useSettingsStore';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -49,6 +51,14 @@ export default function App() {
   const [trackForPlaylist, setTrackForPlaylist] = useState<Track | null>(null);
 
   const theme = useLibraryStore((s) => s.settings.theme);
+  const accentId = useSettingsStore((s) => s.accentId);
+  const miniWindow = useSettingsStore((s) => s.miniWindow);
+
+  // Accent presets are CSS vars keyed off data-accent (tokens.css);
+  // .dark variants ride along with the theme class below.
+  React.useEffect(() => {
+    document.documentElement.dataset.accent = accentId;
+  }, [accentId]);
 
   const handleSearch = (query: string) => {
     setSearchQuery(query);
@@ -87,7 +97,7 @@ export default function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="flex flex-col h-dvh w-full overflow-hidden bg-paper text-ink font-body">
+      <div className={`flex flex-col h-dvh w-full overflow-hidden bg-paper text-ink font-body${miniWindow ? ' mini-window' : ''}`}>
         {/* Top Header */}
         <TopHeader onSearch={handleSearch} setActiveView={setActiveView} />
 
@@ -165,6 +175,7 @@ export default function App() {
         />
 
         {/* Overlays and Modals */}
+        <EmbedPlayer />
         <Visualizer />
         <EqualizerModal />
         <LyricsModal />
