@@ -4,7 +4,7 @@
 
 Base URL: https://unwalled.vercel.app/
 
-Unwalled is made by Darshan (GitHub: darshan-technophile, Instagram: @darsh.ml). The Android app (latest stable, Android 8.0+) is a separate sibling project from the Linux/Raspberry Pi app (v0.1.0), sharing the same no-paywalls idea. The Linux app is a GUI around Shellbeats by lalo-space (GPL-3.0), used as-is. There is no iOS or Windows version. The apps do not track users; the landing page uses cookieless Vercel Web Analytics.
+Unwalled is made by Darshan (GitHub: darshan-technophile, Instagram: @darsh.ml). The Android app (latest stable, Android 8.0+) is a separate sibling project from the Linux/Raspberry Pi app (v1.0.0), sharing the same no-paywalls idea. The Linux app is a GUI around Shellbeats by lalo-space (GPL-3.0), used as-is. There is no iOS or Windows version. The apps do not track users; the landing page uses cookieless Vercel Web Analytics.
 
 Key facts:
 - Price: free forever, no premium tier, no ads, no account required.

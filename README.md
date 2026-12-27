@@ -68,7 +68,7 @@ Landing page with download buttons: https://unwalled.vercel.app
 
 ## download
 
-Latest release, **v0.1.0**. Direct links, one tap per platform:
+Latest release, **v1.0.0**. Direct links, one tap per platform:
 
 | platform | file | link |
 | --- | --- | --- |

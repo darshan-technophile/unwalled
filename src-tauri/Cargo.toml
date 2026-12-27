@@ -1,6 +1,6 @@
 [package]
 name = "unwalled"
-version = "0.1.0"
+version = "1.0.0"
 description = "Unwalled - music without paywalls, by Darshan"
 authors = ["Darshan"]
 edition = "2021"
